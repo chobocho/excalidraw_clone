@@ -131,6 +131,7 @@ const App = () => {
     files: BinaryFiles;
   } | null>(null);
   const timer = useRef(0);
+  const deferred = useRef(false); // 숨어 있어서 미룬 저장이 있는가
   const warned = useRef(false);
   /** 다른 탭의 내용을 편집기에 넣는 중. 그 때문에 생기는 onLibraryChange 를 다시 저장하지 않는다 */
   const applyingRemote = useRef(false);
@@ -192,6 +193,7 @@ const App = () => {
   const flush = useCallback(() => {
     window.clearTimeout(timer.current);
     timer.current = 0;
+    deferred.current = false;
     const state = latest.current;
     if (!state) {
       return;
@@ -207,11 +209,27 @@ const App = () => {
     void fileSync.sync(state.elements, state.files).then((ok) => ok || warnStorageFull());
   }, [adoptOtherTab, warnStorageFull]);
 
+  /**
+   * 타이머로 하는 저장은 탭이 보일 때만 한다(원본 excalidraw-app 의 LocalData.isSavePaused 와 같은 규칙).
+   * 뒤에 숨은 탭은 사용자가 보고 있는 탭이 아니다. 그 탭이 저장하면 앞에 있는 탭의 그림과 다툴 수밖에 없다.
+   * adoptOtherTab 의 병합이 이미 막아 주지만, 다투는 경로 자체를 없애 두면 병합에 버그가 있어도 덮어쓰지 않는다.
+   * 미룬 저장은 탭이 다시 보일 때(arrive) 다른 탭의 그림을 먼저 받은 뒤 한다.
+   * 떠날 때(leave)의 저장은 숨김 여부와 상관없이 한다: 숨는 그 순간이 이 탭의 마지막 저장 기회다.
+   */
+  const onTimer = useCallback(() => {
+    timer.current = 0;
+    if (document.hidden) {
+      deferred.current = true;
+      return;
+    }
+    flush();
+  }, [flush]);
+
   const schedule = useCallback(() => {
     if (!timer.current) {
-      timer.current = window.setTimeout(flush, SAVE_INTERVAL);
+      timer.current = window.setTimeout(onTimer, SAVE_INTERVAL);
     }
-  }, [flush]);
+  }, [onTimer]);
 
   const onChange = useCallback(
     (elements: readonly ExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
@@ -241,11 +259,17 @@ const App = () => {
     //   beforeunload 는 모바일에서 안 불리는 일이 많아 pagehide 를 쓴다.
     // 올 때(보임·창 포커스): 다른 탭이 그동안 저장했는지 본다. 창 두 개를 나란히 띄운 경우를 위해 focus 도 본다.
     const leave = () => {
-      if (timer.current) {
+      if (timer.current || deferred.current) {
         flush();
       }
     };
-    const arrive = () => void adoptOtherTab();
+    const arrive = () => {
+      adoptOtherTab();
+      if (deferred.current) {
+        deferred.current = false;
+        schedule(); // 숨어 있는 동안 미룬 저장(받은 그림과 합친 뒤라 덮어쓰지 않는다)
+      }
+    };
     const onVisibility = () =>
       document.visibilityState === "hidden" ? leave() : arrive();
     document.addEventListener("visibilitychange", onVisibility);
@@ -258,7 +282,7 @@ const App = () => {
       window.removeEventListener("blur", leave);
       window.removeEventListener("focus", arrive);
     };
-  }, [flush, adoptOtherTab]);
+  }, [flush, adoptOtherTab, schedule]);
 
   // 라이브러리 미리보기가 스티커 그림을 찾을 수 있게 편집기의 파일 목록을 알려 준다
   useEffect(() => {
