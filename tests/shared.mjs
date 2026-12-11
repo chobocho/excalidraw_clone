@@ -248,6 +248,10 @@ let lee;
 
   // 소유자가 개발1팀에 읽기 권한을 준다(조직도 찾기로)
   await menu(kim, "open-acl");
+  await kim.getByTestId("acl-search").fill("개발");
+  await kim.getByTestId("acl-hits").getByRole("button", { name: /이개발/ }).waitFor();
+  const hitText = await kim.getByTestId("acl-hits").innerText();
+  check("찾기 결과에 소유자 자신은 없다(같은 부서 사람은 있음)", !/kim ·/.test(hitText) && /lee ·/.test(hitText), hitText.replace(/\s+/g, " "));
   await kim.getByTestId("acl-search").fill("개발1");
   await kim.getByTestId("acl-hits").getByRole("button", { name: /개발1팀/ }).first().click();
   await kim.getByRole("button", { name: "저장" }).click();
@@ -312,7 +316,13 @@ section("그림 파일");
 {
   const png = path.join(ROOT, "assets/logo.png");
   await kim.keyboard.press("Escape");
-  const [chooser] = await Promise.all([kim.waitForEvent("filechooser"), kim.keyboard.press("9")]);
+  // 파일 선택 창 가로채기는 듣는 쪽을 단 뒤 브라우저에 비동기로 켜진다. 켜지기 전에 "9" 가 먼저 닿으면
+  // 헤드리스 Chromium 이 선택 창을 바로 취소하고(편집기는 선택 도구로 돌아감) 이벤트가 오지 않는다.
+  // 같은 연결로 한 번 왕복(evaluate)해 가로채기가 켜진 뒤에 누른다.
+  const chooserP = kim.waitForEvent("filechooser");
+  await kim.evaluate(() => 0);
+  await kim.keyboard.press("9");
+  const chooser = await chooserP;
   await chooser.setFiles(png);
   await sleep(300);
   await kim.mouse.click(1000, 300); // 커서에 붙은 그림을 놓는다

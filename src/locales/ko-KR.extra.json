@@ -1,0 +1,40 @@
+{
+  "labels": {
+    "tryExcalidrawPlus": "Excalidraw+ 써 보기",
+    "plusFreeTrial": "14일 무료 체험",
+    "addSelectionToLibrary": "선택한 것을 라이브러리에 추가",
+    "arrange": "정렬",
+    "convertToPieSlice": "부채꼴로 바꾸기",
+    "zoomToFitEnlarge": "모든 요소에 맞춰 확대"
+  },
+  "imageExportDialog": {
+    "label": { "yourDisplay": "지금 화면" },
+    "tooltip": {
+      "scaleMatchesDisplay": "화면 배율({{percent}}%)과 같아, 캔버스를 100%로 볼 때와 똑같이 보입니다."
+    }
+  },
+  "stats": {
+    "arcSweep": "호 각도",
+    "arcStart": "시작 각도",
+    "arcShowInDegrees": "{{property}} (누르면 도 단위)",
+    "arcShowInPercent": "{{property}} (누르면 퍼센트)"
+  },
+  "toast": {
+    "pastedAsSingleText": "텍스트 요소 하나로 붙여 넣었습니다.",
+    "splitIntoTextElements": "텍스트 요소 여러 개로 나누기",
+    "pastedAsTextElements": "텍스트 요소 여러 개로 붙여 넣었습니다.",
+    "pasteAsSingleText": "텍스트 요소 하나로 붙여 넣기"
+  },
+  "fontList": {
+    "favoriteFonts": "즐겨찾기",
+    "loadMore": "글꼴 더 보기",
+    "loadingMore": "불러오는 중…",
+    "searchForMore": "더 보려면 찾기를 쓰세요",
+    "addToFavorites": "끌어서 즐겨찾기에 넣기",
+    "removeFromFavorites": "즐겨찾기에서 빼기",
+    "searchResults": "찾은 결과",
+    "moreResults": "+{{count}}개 더 있습니다. 더 입력해 좁히세요",
+    "didYouMean": "이것을 찾으셨나요…",
+    "searching": "찾는 중…"
+  }
+}
