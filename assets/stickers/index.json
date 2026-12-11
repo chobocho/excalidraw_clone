@@ -1,0 +1,82 @@
+[
+  {
+    "name": "star",
+    "ko": "별",
+    "en": "Star"
+  },
+  {
+    "name": "heart",
+    "ko": "하트",
+    "en": "Heart"
+  },
+  {
+    "name": "check",
+    "ko": "확인",
+    "en": "Check"
+  },
+  {
+    "name": "cross",
+    "ko": "취소",
+    "en": "Cross"
+  },
+  {
+    "name": "bulb",
+    "ko": "아이디어",
+    "en": "Idea"
+  },
+  {
+    "name": "warning",
+    "ko": "주의",
+    "en": "Warning"
+  },
+  {
+    "name": "pin",
+    "ko": "핀",
+    "en": "Pin"
+  },
+  {
+    "name": "flag",
+    "ko": "깃발",
+    "en": "Flag"
+  },
+  {
+    "name": "person",
+    "ko": "사람",
+    "en": "Person"
+  },
+  {
+    "name": "cloud",
+    "ko": "구름",
+    "en": "Cloud"
+  },
+  {
+    "name": "database",
+    "ko": "데이터베이스",
+    "en": "Database"
+  },
+  {
+    "name": "gear",
+    "ko": "설정",
+    "en": "Gear"
+  },
+  {
+    "name": "lock",
+    "ko": "자물쇠",
+    "en": "Lock"
+  },
+  {
+    "name": "clock",
+    "ko": "시계",
+    "en": "Clock"
+  },
+  {
+    "name": "document",
+    "ko": "문서",
+    "en": "Document"
+  },
+  {
+    "name": "rocket",
+    "ko": "로켓",
+    "en": "Rocket"
+  }
+]
