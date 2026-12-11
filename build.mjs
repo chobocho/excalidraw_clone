@@ -10,6 +10,7 @@
 // 사용: ./build.sh               (폐쇄망용: 보관한 패키지를 풀고 이 스크립트를 돌린다)
 //       node build.mjs          (압축한 배포용, release/index.html)
 //       node build.mjs --dev    (압축하지 않음, 디버깅용, release/index.dev.html)
+//       node build.mjs --check  (쓰지 않고, 저장소의 release/index.html 이 지금 소스로 만든 것과 같은지만 본다)
 
 import { sassPlugin } from "esbuild-sass-plugin";
 import fs from "node:fs";
@@ -54,6 +55,7 @@ const build = async (options) => {
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PKGS = path.join(ROOT, "vendor/excalidraw/packages");
 const DEV = process.argv.includes("--dev");
+const CHECK = process.argv.includes("--check");
 
 // ── 1. @excalidraw/* 를 복사해 둔 소스로 연결 ─────────────────────────────
 // 원본은 pnpm 워크스페이스 + package.json "exports" 의 "excalidraw-source" 조건으로 풀지만,
@@ -143,12 +145,15 @@ const patchPlugin = {
       }
       let src = fs.readFileSync(args.path, "utf8");
       for (const p of list) {
-        if (!src.includes(p.find)) {
+        // 정확히 한 곳이어야 한다. 없으면 원본이 바뀐 것이고, 여러 곳이면 어디를 바꿀지 모호하다
+        const count = src.split(p.find).length - 1;
+        if (count !== 1) {
           return {
-            errors: [{ text: `패치할 곳을 찾지 못함: ${p.file} — ${p.why}` }],
+            errors: [{ text: `패치할 곳이 ${count}곳(1곳이어야 함): ${p.file} — ${p.why}` }],
           };
         }
-        src = src.replace(p.find, p.replace);
+        // 바꿀 글을 함수로 넘긴다. 문자열로 넘기면 "$&", "$1" 같은 무늬가 특수하게 해석된다
+        src = src.replace(p.find, () => p.replace);
         applied.add(p);
       }
       return { contents: src, loader: args.path.endsWith("x") ? "tsx" : "ts" };
@@ -251,14 +256,38 @@ const result = await build({
   loader: { ".png": "dataurl", ".svg": "dataurl" },
   plugins: [stickersPlugin, patchPlugin, workspacePlugin, sassPlugin({ precompile })],
   logLevel: "warning",
+  logOverride: {
+    // 미니맵 워커는 import.meta.url 로 자기 주소를 얻는데, 한 덩어리(IIFE)에는 그것이 없다.
+    // 원본이 이때 메인 스레드로 그리도록 짜여 있으므로(검사에서 확인) 의도된 경고다
+    "empty-import-meta": "silent",
+  },
 });
 
 const out = (ext) =>
   result.outputFiles.find((f) => f.path.endsWith(ext))?.text ?? "";
-// HTML 파서는 <script> 안에서 "</script" 를 만나면 스크립트를 끝낸다.
-// 문자열 리터럴 안에서만 나올 수 있으므로 "<\/script" 로 바꿔도 뜻이 같다.
-const js = out(".js").replace(/<\/script/gi, "<\\/script");
-const css = out(".css").replace(/<\/style/gi, "<\\/style");
+// ── 5. HTML 에 안전하게 끼우기 ────────────────────────────────────────────
+// HTML 파서는 <script> 의 내용을 JS 로 읽지 않고 글자로만 훑는다. 이때 문제가 되는 무늬는 둘이다.
+//   "</script" : 그 자리에서 스크립트가 끝난다.
+//   "<!--"     : "이스케이프" 상태로 들어간다. 그 뒤에 "<script" 가 오면 "이중 이스케이프" 상태가 되고,
+//                그 상태에서는 진짜 "</script>" 도 스크립트를 닫지 못해 페이지 전체가 깨진다.
+//                (원본에 SVG 주석 "<!-- payload-start -->" 같은 문자열이 있다)
+// 두 무늬 모두 esbuild 출력에서는 문자열·정규식·템플릿 안에만 나온다(코드로는 만들지 않는다).
+// 그 세 곳 모두에서 "\x3C" 는 "<" 와 같은 뜻이므로 첫 글자만 바꾼다.
+// ("<\/script" 같은 방식은 정규식의 u 플래그에서 문법 오류가 될 수 있어 쓰지 않는다)
+const escapeForScript = (code) =>
+  code.replace(/<(?=\/script|!--)/gi, "\\x3C");
+const js = escapeForScript(out(".js"));
+// <style> 안에서는 "</style" 만 문제다. CSS 문자열 안에서 "\3C " 는 "<" 다
+const css = out(".css").replace(/<(?=\/style)/gi, "\\3C ");
+for (const [name, text, bad] of [
+  ["JS", js, /<\/script|<!--/i],
+  ["CSS", css, /<\/style/i],
+]) {
+  const m = text.match(bad);
+  if (m) {
+    throw new Error(`${name} 에 HTML 을 깨뜨리는 무늬가 남음: ${m[0]}`);
+  }
+}
 
 // 밖을 가리키는 url() 이 CSS 에 남아 있으면 file:// 에서 깨지므로 빌드에서 잡는다
 const externalUrl = css.match(/url\((?!["']?data:)[^)]*\)/);
@@ -275,6 +304,16 @@ const html = fs
   .replace("__ICON__", () => `data:image/png;base64,${icon.toString("base64")}`);
 
 const target = path.join(ROOT, "release", DEV ? "index.dev.html" : "index.html");
+if (CHECK) {
+  // gamemaker 의 tools/build_runtime.py --check 와 같은 일: 커밋한 결과물이 소스보다 오래되지 않았는가
+  const committed = fs.existsSync(target) ? fs.readFileSync(target, "utf8") : "";
+  if (committed !== html) {
+    console.error(`✘ ${path.relative(ROOT, target)} 이 지금 소스로 만든 것과 다릅니다. ./build.sh 로 다시 만들어 커밋하세요.`);
+    process.exit(1);
+  }
+  console.log(`✔ ${path.relative(ROOT, target)} 이 소스와 같습니다.`);
+  process.exit(0);
+}
 fs.mkdirSync(path.dirname(target), { recursive: true });
 fs.writeFileSync(target, html);
 

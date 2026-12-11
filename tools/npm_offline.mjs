@@ -1,15 +1,20 @@
 // 폐쇄망 빌드용 npm 패키지 보관함.
 //
-//   node tools/npm_offline.mjs fetch     (인터넷 되는 곳에서) package-lock.json 의 패키지를 vendor/npm/*.tgz 로 받는다
+//   node tools/npm_offline.mjs fetch     (인터넷 되는 곳에서) package-lock.json 의 패키지를 vendor/npm/*.tgz 로 받는다(npm pack)
 //   node tools/npm_offline.mjs install   (폐쇄망에서) vendor/npm/*.tgz 를 node_modules/ 에 푼다. npm 도, 네트워크도 쓰지 않는다
 //
 // gamemaker 의 tools/build_runtime.py 가 typescript tgz 를 저장소에 두고 해시를 확인한 뒤 풀어 쓰는 것과 같은 방식이다.
-// 여기서는 패키지가 150개쯤이라 목록과 해시를 따로 적지 않고 package-lock.json 을 그대로 믿을 근거로 쓴다:
+// 여기서는 패키지가 140개쯤이라 목록과 해시를 따로 적지 않고 package-lock.json 을 그대로 믿을 근거로 쓴다:
 // 잠금 파일의 "integrity"(SHA-512)와 tgz 의 해시가 다르면 풀지 않는다.
 //
 // Node.js 표준 모듈만 쓴다(tar 풀기도 직접 한다). 그래야 폐쇄망에서 이 스크립트를 돌리려고
 // 또 다른 패키지를 받아야 하는 닭과 달걀 문제가 생기지 않는다.
+//
+// 받기(fetch)는 "npm pack" 에 맡긴다. Node 의 fetch 는 HTTPS_PROXY 를 따르지 않지만 npm 은
+// .npmrc 의 proxy·registry(사내 미러) 설정을 따르므로, 회사망에서도 npm install 이 되는 곳이면 받아진다.
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
+import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -19,6 +24,8 @@ const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const STORE = path.join(ROOT, "vendor/npm");
 const MODULES = path.join(ROOT, "node_modules");
 const STAMP = path.join(MODULES, ".offline-stamp");
+/** npm pack 한 번에 넘길 패키지 수. Windows 명령줄 길이(8191자) 안에 들게 한다 */
+const PACK_CHUNK = 40;
 const LOCK = path.join(ROOT, "package-lock.json");
 
 /**
@@ -50,9 +57,7 @@ const packages = () => {
       dir: key, // 예: node_modules/@radix-ui/react-menu
       name: key.slice(key.lastIndexOf("node_modules/") + 13),
       version: meta.version,
-      resolved: meta.resolved,
       integrity: meta.integrity,
-      bin: meta.bin,
     }));
 };
 
@@ -60,10 +65,21 @@ const packages = () => {
 const tgzPath = (p) =>
   path.join(STORE, `${p.name.replace("/", "+")}-${p.version}.tgz`);
 
-/** 잠금 파일의 integrity("sha512-<base64>")와 버퍼의 해시를 견준다. */
+/**
+ * 잠금 파일의 integrity 와 버퍼의 해시를 견준다(Subresource Integrity 형식).
+ * "sha512-<base64>" 하나가 보통이지만 공백으로 여러 개가 올 수 있다. 그중 가장 강한 것으로 본다.
+ */
+const STRENGTH = { sha512: 3, sha384: 2, sha256: 1 };
 const verify = (buf, integrity) => {
-  const [algo, expected] = integrity.split("-", 2);
-  return crypto.createHash(algo).update(buf).digest("base64") === expected;
+  const best = integrity
+    .split(/\s+/)
+    .map((token) => {
+      const dash = token.indexOf("-"); // base64 에는 "-" 가 없으므로 첫 "-" 가 경계다
+      return { algo: token.slice(0, dash), digest: token.slice(dash + 1) };
+    })
+    .filter((h) => STRENGTH[h.algo])
+    .sort((a, b) => STRENGTH[b.algo] - STRENGTH[a.algo])[0];
+  return !!best && crypto.createHash(best.algo).update(buf).digest("base64") === best.digest;
 };
 
 // ── tar 풀기 ────────────────────────────────────────────────────────────
@@ -119,31 +135,46 @@ const untar = (tar, dest) => {
 };
 
 // ── fetch ───────────────────────────────────────────────────────────────
-const fetchAll = async () => {
+/** npm 을 돌린다. Windows 에서는 npm 이 npm.cmd 라 셸을 거쳐야 한다(Node 18.20.2 부터 .cmd 직접 실행 금지) */
+const npm = (args, cwd) =>
+  execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", args, {
+    cwd,
+    encoding: "utf8",
+    shell: process.platform === "win32",
+    stdio: ["ignore", "pipe", "inherit"], // 진행 메시지(stderr)는 그대로 보여 준다
+    maxBuffer: 64 << 20,
+  });
+
+const fetchAll = () => {
   fs.mkdirSync(STORE, { recursive: true });
   const list = packages();
   const wanted = new Set(list.map((p) => path.basename(tgzPath(p))));
-  let downloaded = 0;
-  // 한 번에 8개씩. 레지스트리에 한꺼번에 150개 연결을 열지 않는다
-  for (let i = 0; i < list.length; i += 8) {
-    await Promise.all(
-      list.slice(i, i + 8).map(async (p) => {
-        const file = tgzPath(p);
-        if (fs.existsSync(file) && verify(fs.readFileSync(file), p.integrity)) {
-          return; // 이미 있고 해시가 맞다
+  // 이미 있고 해시가 맞는 것은 건너뛴다
+  const missing = list.filter((p) => {
+    const file = tgzPath(p);
+    return !(fs.existsSync(file) && verify(fs.readFileSync(file), p.integrity));
+  });
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "npm-offline-"));
+  try {
+    for (let i = 0; i < missing.length; i += PACK_CHUNK) {
+      const chunk = missing.slice(i, i + PACK_CHUNK);
+      // 빈 임시 폴더에서 돌린다: 이 프로젝트의 package.json 을 npm 이 건드리지 않게
+      const packed = JSON.parse(
+        npm(["pack", "--json", "--pack-destination", tmp, ...chunk.map((p) => `${p.name}@${p.version}`)], tmp),
+      );
+      for (const p of chunk) {
+        const info = packed.find((x) => x.name === p.name && x.version === p.version);
+        const buf = info && fs.readFileSync(path.join(tmp, info.filename));
+        // 레지스트리(사내 미러 포함)가 준 파일이 잠금 파일에 적힌 것과 같은지 본다
+        if (!buf || !verify(buf, p.integrity)) {
+          throw new Error(`해시가 잠금 파일과 다름: ${p.name}@${p.version}`);
         }
-        const res = await fetch(p.resolved);
-        if (!res.ok) {
-          throw new Error(`${p.resolved}: HTTP ${res.status}`);
-        }
-        const buf = Buffer.from(await res.arrayBuffer());
-        if (!verify(buf, p.integrity)) {
-          throw new Error(`해시가 다름: ${p.name}@${p.version}`);
-        }
-        fs.writeFileSync(file, buf);
-        downloaded++;
-      }),
-    );
+        fs.writeFileSync(tgzPath(p), buf);
+      }
+      console.log(`  받음 ${Math.min(i + PACK_CHUNK, missing.length)}/${missing.length}`);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
   // 잠금 파일에서 빠진 옛 tgz 는 지운다
   let removed = 0;
@@ -153,13 +184,18 @@ const fetchAll = async () => {
       removed++;
     }
   }
-  console.log(`vendor/npm: 패키지 ${list.length}개 (새로 받음 ${downloaded}, 지움 ${removed})`);
+  console.log(`vendor/npm: 패키지 ${list.length}개 (새로 받음 ${missing.length}, 지움 ${removed})`);
 };
 
 // ── install ─────────────────────────────────────────────────────────────
 const install = () => {
-  // 잠금 파일이 그대로면 다시 풀지 않는다(두 번째 빌드부터는 바로 넘어간다)
-  const lockHash = crypto.createHash("sha256").update(fs.readFileSync(LOCK)).digest("hex");
+  // 잠금 파일과 플랫폼이 그대로면 다시 풀지 않는다(두 번째 빌드부터는 바로 넘어간다).
+  // 플랫폼을 넣는 까닭: 폴더째 다른 운영체제로 옮기면 esbuild 바이너리를 바꿔 풀어야 한다
+  const lockHash = crypto
+    .createHash("sha256")
+    .update(fs.readFileSync(LOCK))
+    .update(HERE)
+    .digest("hex");
   if (fs.existsSync(STAMP) && fs.readFileSync(STAMP, "utf8") === lockHash) {
     return;
   }
@@ -185,7 +221,7 @@ const install = () => {
 const cmd = process.argv[2];
 try {
   if (cmd === "fetch") {
-    await fetchAll();
+    fetchAll();
   } else if (cmd === "install") {
     install();
   } else {
