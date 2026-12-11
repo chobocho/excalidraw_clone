@@ -8,7 +8,7 @@ API (모두 JSON, 로그인 필요. /api/health 만 예외)
   GET    /api/me                             내 id·부서·이름
   GET    /api/scenes                         내가 볼 수 있는 게시물 목록
   POST   /api/scenes                         {title, elements} → 201 {id, revision, ...}
-  GET    /api/scenes/{id}                    본문. ETag "r{리비전}", If-None-Match 가 같으면 304
+  GET    /api/scenes/{id}                    본문. ETag "r{리비전}.{내 권한}", If-None-Match 가 같으면 304
   PUT    /api/scenes/{id}                    {base_revision, elements, title?} → 200 | 409 {current}
   DELETE /api/scenes/{id}                    소유자
   GET    /api/scenes/{id}/acl                소유자
@@ -177,14 +177,17 @@ class App:
         return _json(201, self.svc.create_scene(req.me, data.get("title"), data.get("elements")))
 
     def h_get_scene(self, req, sid):
-        # ETag 는 리비전으로 만든다. 폴링(몇 초마다 묻기)에서 바뀐 것이 없으면 본문 없이 304 로 끝난다
+        # ETag 는 리비전과 내 권한 단계로 만든다("r3.write"). 폴링(몇 초마다 묻기)에서 둘 다 그대로면
+        # 본문 없이 304 로 끝난다. 권한이 바뀌면(읽기→쓰기 등) 리비전이 같아도 200 으로 새 단계를 알린다.
         inm = req.header("If-None-Match").strip()
-        m = re.fullmatch(r'(?:W/)?"r(\d+)"', inm)
-        scene = self.svc.get_scene(req.me, sid, if_revision=int(m.group(1)) if m else None)
+        m = re.fullmatch(r'(?:W/)?"r(\d+)(?:\.(read|write|owner))?"', inm)
+        scene = self.svc.get_scene(
+            req.me, sid, if_revision=int(m.group(1)) if m else None, if_level=m.group(2) if m else None
+        )
         if scene is None:
             return _empty(304, [("ETag", inm), ("Cache-Control", "no-cache")])
         status, headers, body = _json(200, scene)
-        headers.append(("ETag", f'"r{scene["revision"]}"'))
+        headers.append(("ETag", f'"r{scene["revision"]}.{scene["level"]}"'))
         return status, headers, body
 
     def h_save_scene(self, req, sid):

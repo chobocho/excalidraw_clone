@@ -59,3 +59,236 @@
 .excalidraw .welcome-screen-decor {
   word-break: keep-all;
 }
+
+/* ── 공유 기능(SharedUI.tsx) ─────────────────────────────────────────────
+   대화 상자는 편집기 바깥에 그리므로 편집기의 테마 변수를 쓸 수 없다. 같은 색을 여기서 정한다. */
+.clone-modal-backdrop {
+  --cm-bg: #fff;
+  --cm-fg: #1b1b1f;
+  --cm-muted: #6b6b75;
+  --cm-line: #e3e3e8;
+  --cm-hover: #f1f0ff;
+  --cm-primary: #6965db;
+  --cm-primary-fg: #fff;
+  --cm-danger: #db6965;
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.3);
+  font-family: var(--ui-font, system-ui, sans-serif);
+  word-break: keep-all;
+}
+.clone-modal-backdrop.theme--dark {
+  --cm-bg: #232329;
+  --cm-fg: #e3e3e8;
+  --cm-muted: #a1a1aa;
+  --cm-line: #3a3a43;
+  --cm-hover: #2e2d39;
+  --cm-primary: #a8a5ff;
+  --cm-primary-fg: #121212;
+}
+.clone-modal {
+  width: min(640px, calc(100vw - 24px));
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  background: var(--cm-bg);
+  color: var(--cm-fg);
+  border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+}
+.clone-modal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px 8px;
+}
+.clone-modal__head h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+.clone-modal__body {
+  padding: 8px 20px 20px;
+  overflow: auto;
+}
+.clone-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.clone-row--end {
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+.clone-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--cm-line);
+  border-radius: 8px;
+  background: var(--cm-bg);
+  color: var(--cm-fg);
+  font: inherit;
+}
+.clone-btn {
+  padding: 7px 12px;
+  border: 1px solid var(--cm-line);
+  border-radius: 8px;
+  background: var(--cm-bg);
+  color: var(--cm-fg);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.clone-btn:hover:not(:disabled) {
+  background: var(--cm-hover);
+}
+.clone-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.clone-btn--primary {
+  border-color: var(--cm-primary);
+  background: var(--cm-primary);
+  color: var(--cm-primary-fg);
+}
+.clone-btn--primary:hover:not(:disabled) {
+  background: var(--cm-primary);
+  filter: brightness(1.08);
+}
+.clone-btn--danger {
+  color: var(--cm-danger);
+}
+.clone-btn--ghost {
+  border-color: transparent;
+}
+.clone-hint {
+  color: var(--cm-muted);
+  font-size: 0.85rem;
+}
+.clone-error {
+  color: var(--cm-danger);
+}
+.clone-table {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.clone-table th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--cm-muted);
+}
+.clone-table th,
+.clone-table td {
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--cm-line);
+}
+.clone-table tr.is-current td {
+  background: var(--cm-hover);
+}
+.clone-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+.clone-actions > * + * {
+  margin-left: 6px;
+}
+.clone-title {
+  font-weight: 500;
+}
+.clone-level,
+.clone-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--cm-hover);
+  color: var(--cm-muted);
+  font-size: 0.75rem;
+}
+.clone-level--owner {
+  color: var(--cm-primary);
+}
+.clone-hits {
+  margin: 6px 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--cm-line);
+  border-radius: 8px;
+  max-height: 200px;
+  overflow: auto;
+}
+.clone-hits button {
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.clone-hits button:hover:not(:disabled) {
+  background: var(--cm-hover);
+}
+.clone-hits button:disabled {
+  opacity: 0.5;
+}
+
+/* 오른쪽 위 상태 배지: 지금 보는 것(로컬/게시물 제목)과 동기화 상태 */
+.clone-badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 320px;
+  height: var(--lg-button-size, 2.25rem);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--border-radius-lg, 8px);
+  background: var(--island-bg-color);
+  color: var(--text-primary-color);
+  box-shadow: var(--shadow-island);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.clone-badge__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #a1a1aa;
+}
+.clone-badge--synced .clone-badge__dot {
+  background: #2f9e44;
+}
+.clone-badge--saving .clone-badge__dot {
+  background: #f08c00;
+}
+.clone-badge--offline .clone-badge__dot {
+  background: #e03131;
+}
+.clone-badge--readonly .clone-badge__dot {
+  background: #1971c2;
+}
+.clone-badge__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.clone-badge__status {
+  color: var(--color-gray-50, #888);
+  white-space: nowrap;
+}
+
+/* 한글 토스트가 어절 중간("있습/니다")에서 꺾이지 않도록 — CJK 는 기본이 글자 단위 줄바꿈 */
+.excalidraw .Toast .Toast__message {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}

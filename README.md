@@ -7,6 +7,8 @@
 - 그림은 브라우저에 자동 저장되고, `.excalidraw` 파일·PNG·SVG 로 내보냅니다.
 - 원본의 온라인 기능은 뺀 **기능을 줄인 클론**입니다.
 - 원본에 없는 그림(아이콘, 로고, 스티커 16종)은 [gamemaker](https://github.com/chobocho/gamemaker) 의 도트 엔진으로 그렸습니다.
+- **선택: 공유 서버**(`server/`, Python 표준 라이브러리). 사내 로그인 사이트 뒤에 두면 게시물을 부서·사용자별
+  읽기/쓰기 권한으로 함께 씁니다. 서버가 없으면 같은 `index.html` 이 지금처럼 혼자 동작합니다. → [공유 서버](#공유-서버-선택)
 
 ## 쓰기
 
@@ -21,7 +23,8 @@
 | 저장 | 브라우저 + 파일 | 브라우저(localStorage·IndexedDB) + 파일 |
 | 내보내기(PNG, SVG, 클립보드, `.excalidraw`) | ○ | ○ (SVG 에 글꼴을 넣지 않음) |
 | 라이브러리 | 온라인 목록에서 받기 | 내장 도트 스티커 16종 + 직접 추가 + `.excalidrawlib` 불러오기 |
-| 실시간 협업, 공유 링크, Excalidraw+ | ○ | ✕ |
+| 실시간 협업(커서·획 실시간), Excalidraw+ | ○ | ✕ |
+| 공유 게시물(링크, 부서·사용자 권한, 2초 간격 동기화) | Excalidraw+ | ○ 공유 서버가 있을 때 |
 | AI(글 → 다이어그램, 와이어프레임 → 코드), Mermaid 변환 | ○ | ✕ |
 | 웹 임베드(유튜브 등) | ○ | ✕ |
 | 글꼴 | 손글씨 글꼴(Excalifont 등) 내장, 구글 글꼴 | **시스템 글꼴만** (손글씨·보통·코드 세 가지) |
@@ -53,7 +56,7 @@
 ```bash
 ./build.sh           # → release/index.html (압축)
 ./build.sh --dev     # → release/index.dev.html (압축 안 함, 디버깅용)
-./build.sh --test    # 빌드한 뒤 release/index.html 을 file:// 로 열어 그려 보는 검사
+./build.sh --test    # 빌드한 뒤 검사: file:// 브라우저 검사 + (python3 이 있으면) 공유 서버 단위·브라우저 검사
 ./build.sh --check   # 새로 빌드한 결과가 커밋된 release/index.html 과 같은지 확인(다르면 종료 코드 1)
 ```
 
@@ -111,6 +114,78 @@ Python 의 zipapp, Java 의 fat JAR 과 같은 생각입니다. 브라우저에�
 
 원본을 올리는 순서는 `vendor/excalidraw/UPSTREAM.md` 에 있습니다.
 
+## 공유 서버 (선택)
+
+사내 로그인 사이트 안에서 게시물을 함께 쓰기 위한 서버입니다. **Python 3.10 이상 표준 라이브러리만** 씁니다
+(PostgreSQL 을 쓸 때만 `psycopg` 3 또는 `psycopg2`). 빌드할 것이 없어 폐쇄망 반입이 간단합니다.
+
+```
+브라우저 ──(로그인 쿠키)──▶ 사내 사이트 프록시 ──(X-User-Id, X-User-Dept 헤더)──▶ server/ ──▶ SQLite 또는 PostgreSQL
+                                                                                 └─ / 에서 release/index.html 도 내려준다
+```
+
+### 실행
+
+```bash
+cd server
+python3 -m excalidraw_server --db sqlite:///var/lib/excalidraw/draw.db --directory static:/etc/excalidraw/org.json
+python3 -m excalidraw_server --db postgresql://draw:비밀번호@db:5432/draw          # PostgreSQL
+python3 -m excalidraw_server --dev-user kim:DEV1 --directory static:org.sample.json  # 로컬 개발(프록시 없이 고정 사용자)
+gunicorn -w 4 'excalidraw_server.wsgi:application'                                  # 운영(설정은 EXCALIDRAW_* 환경 변수)
+```
+
+| 옵션 | 환경 변수 | 기본값 | 설명 |
+|---|---|---|---|
+| `--host` / `--port` | `EXCALIDRAW_HOST` / `_PORT` | `127.0.0.1` / `8080` | 프록시만 붙도록 바깥에 열지 않습니다 |
+| `--db` | `EXCALIDRAW_DB` | `sqlite://excalidraw.db` | `sqlite:///절대경로`, `postgresql://…` |
+| `--index` | `EXCALIDRAW_INDEX` | `../release/index.html` | 내려줄 편집기 |
+| `--directory` | `EXCALIDRAW_DIRECTORY` | `none` | 조직도: `none`, `static:파일.json`, `site:URL`(포팅 시 구현) |
+| `--user-header` 등 | `EXCALIDRAW_USER_HEADER` / `_DEPT_HEADER` / `_NAME_HEADER` | `X-User-Id` / `X-User-Dept` / `X-User-Name` | 프록시가 붙이는 헤더 이름. 이름은 퍼센트 인코딩(UTF-8)으로 받습니다 |
+| `--trusted-proxies` | `EXCALIDRAW_TRUSTED_PROXIES` | `127.0.0.1,::1` | 이 주소(대역 가능)에서 온 헤더만 믿습니다 |
+| `--max-body-mb` | `EXCALIDRAW_MAX_BODY_MB` | `50` | 요청 본문 한도 |
+
+### 권한
+
+- 게시물을 만든 사람이 **소유자**입니다. 소유자만 권한을 바꾸고 게시물을 지웁니다.
+- 소유자는 **부서** 또는 **사용자**에게 **읽기** 또는 **쓰기**를 줍니다. 쓰기는 읽기를 포함합니다.
+- **부서 권한은 하위 부서로 내려갑니다.** "개발본부"에 주면 "개발1팀"도 받습니다(위로는 가지 않음).
+- 여러 권한이 겹치면 가장 높은 것을 받습니다. 부서는 요청할 때의 소속으로 판단합니다(부서를 옮기면 권한도 따라감).
+- 권한이 없는 사람에게는 게시물이 **없는 것처럼**(404) 보입니다. 읽기 권한자는 **보기 전용**으로 엽니다.
+
+### 동기화
+
+- 편집기는 열 때 `api/me` 를 묻습니다. **2초 안에 답이 없거나 404 면 동기화를 끄고 IndexedDB 에 기억**합니다.
+  다음부터는 묻지 않습니다. 메뉴의 **서버 동기화** 로 다시 켜면 그때 다시 시도합니다. `file://` 로 열면 묻지 않습니다.
+- 공유 게시물은 고치면 1초 안에 올리고, 2초마다 바뀌었는지 묻습니다(`ETag`/`304` 라 바뀐 것이 없으면 본문이 오가지 않음).
+- 두 사람이 동시에 고치면 서버가 `409` 와 지금 내용을 돌려주고, 편집기가 원본의 `reconcileElements` 로
+  **도형 단위로 합쳐** 다시 올립니다. 지운 도형도 "지움" 표시로 남겨 되살아나지 않습니다.
+- 서버에 닿지 않으면 배지가 **오프라인** 으로 바뀌고, 고친 것은 브라우저에 남았다가 연결되면 올라갑니다.
+- 공유 게시물을 보는 동안 **로컬 그림은 그대로** 있습니다. 메뉴의 "로컬 그림으로 돌아가기" 로 돌아옵니다.
+
+### 포팅할 때 채울 것
+
+| 곳 | 할 일 |
+|---|---|
+| 프록시 | 로그인 확인 뒤 `X-User-Id`·`X-User-Dept`(·`X-User-Name`) 를 붙여 `/` 와 `/api/` 를 이 서버로 넘깁니다. **브라우저가 보낸 같은 이름의 헤더는 지우고** 붙여야 합니다 |
+| 헤더 이름 | 사이트가 쓰는 이름이 다르면 `--user-header` 등으로 바꿉니다 |
+| 조직도 | `server/excalidraw_server/directory.py` 의 `SiteDirectory` (부서 계층 `ancestors`, 찾기 `search`). 그 전에는 `static:` JSON 으로 씁니다(`server/org.sample.json`) |
+| 하위 경로 | `/draw/` 처럼 하위 경로에 붙여도 됩니다. 편집기는 상대 경로(`api/…`)로 부릅니다 |
+
+### 보안 메모
+
+- 헤더 위조: `--trusted-proxies` 밖에서 온 요청의 신원 헤더는 무시합니다(401). 서버도 내부 주소에만 엽니다.
+- CSRF: 바꾸는 요청은 `X-Excalidraw` 헤더가 있어야 합니다. 다른 사이트의 페이지는 사전 요청(CORS) 없이 이 헤더를 못 보냅니다.
+- 그림 파일: 서버가 계산한 **내용 SHA-256** 으로 저장합니다. 남이 같은 파일 id 로 다른 그림을 먼저 올려 바꿔치기하지 못하고,
+  같은 그림은 한 번만 저장됩니다. 파일은 그 게시물의 읽기 권한으로만 받습니다. 그림 형식(`image/*`)만 받고 `nosniff`·CSP 를 붙입니다.
+
+### 서버 테스트
+
+```bash
+cd server && python3 -m unittest discover -s tests                     # SQLite(메모리·파일), 1초 이내
+EXCALIDRAW_TEST_PG=postgresql://user@host/testdb python3 -m unittest discover -s tests   # PostgreSQL 도
+node tests/shared.mjs                                                  # 서버를 띄우고 사용자 셋이 브라우저로 써 보기
+```
+
 ## 그림 에셋
 
 ```bash
@@ -139,6 +214,9 @@ gamemaker 의 `core/pixelart.py`(Canvas, 색상 이동 램프, 외곽선)와 `co
 | `src/stubs/` | 원본 모듈을 대신하는 파일 |
 | `assets/`, `tools/make_assets.py` | 도트 그림과 그리는 스크립트 |
 | `tests/smoke.mjs` | `file://` 브라우저 검사 |
+| `tests/shared.mjs` | 공유 서버를 띄운 브라우저 검사(사용자 셋, 권한·동시 편집·오프라인·그림 파일) |
+| `server/` | 공유 서버(Python): `service.py` 권한·저장 규칙, `db.py` SQLite/PostgreSQL, `http.py` API, `auth.py` 프록시 헤더, `directory.py` 조직도 |
+| `src/server.ts`, `src/sharedSession.ts`, `src/SharedUI.tsx` | 편집기 쪽 공유: API·연결 확인·동기화 설정, 게시물 동기화, 목록·권한 대화 상자 |
 | `vendor/excalidraw/` | 복사한 Excalidraw 소스(MIT) |
 
 ## 라이선스

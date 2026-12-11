@@ -182,11 +182,15 @@ class Service:
             r["level"] = LEVEL_NAME[int(r.pop("lv"))]
         return rows
 
-    def get_scene(self, me: Identity, sid: str, if_revision: int | None = None) -> dict[str, Any] | None:
-        """if_revision 과 지금 리비전이 같으면 None(바뀐 것 없음. HTTP 304). 권한 검사는 언제나 먼저 한다"""
+    def get_scene(
+        self, me: Identity, sid: str, if_revision: int | None = None, if_level: str | None = None
+    ) -> dict[str, Any] | None:
+        """리비전과 내 권한 단계가 둘 다 if_* 와 같으면 None(바뀐 것 없음. HTTP 304).
+        권한 단계도 견주는 까닭: 소유자가 권한만 바꾸면 리비전은 그대로라, 리비전만 보면 상대가 바뀐 권한을 모른다.
+        권한 검사는 언제나 먼저 한다(리비전만 맞혀서 게시물의 존재를 알아내지 못하게)."""
         with self.db.tx(write=False) as c:
             lv = self._require(c, me, sid, READ)
-            if if_revision is not None:
+            if if_revision is not None and (if_level is None or if_level == LEVEL_NAME[lv]):
                 rev = c.query("SELECT revision FROM scenes WHERE id = ?", (sid,))[0]["revision"]
                 if rev == if_revision:
                     return None

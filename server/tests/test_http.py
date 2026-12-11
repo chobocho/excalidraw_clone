@@ -107,15 +107,27 @@ class Scenes(HttpTestCase):
         self.assertEqual(self.call("GET", "/api/scenes").json()[0]["title"], "설계도")
         r = self.call("GET", f"/api/scenes/{s['id']}")
         self.assertEqual(r.code, 200)
-        self.assertEqual(r.headers["etag"], '"r1"')
+        self.assertEqual(r.headers["etag"], '"r1.owner"')
         self.assertEqual(r.json()["elements"][0]["id"], "a")
 
     def test_not_modified(self):
         s = self.create()
-        r = self.call("GET", f"/api/scenes/{s['id']}", headers={"If-None-Match": '"r1"'})
+        r = self.call("GET", f"/api/scenes/{s['id']}", headers={"If-None-Match": '"r1.owner"'})
         self.assertEqual((r.code, r.body), (304, b""))
         self.call("PUT", f"/api/scenes/{s['id']}", {"base_revision": 1, "elements": []})
-        self.assertEqual(self.call("GET", f"/api/scenes/{s['id']}", headers={"If-None-Match": '"r1"'}).code, 200)
+        self.assertEqual(self.call("GET", f"/api/scenes/{s['id']}", headers={"If-None-Match": '"r1.owner"'}).code, 200)
+
+    def test_permission_change_breaks_not_modified(self):
+        # 권한만 바뀌고 리비전은 그대로여도 304 가 아니어야 상대가 새 권한(보기 전용 해제 등)을 안다
+        sid = self.create()["id"]
+        lee = ("lee", "DEV1")
+        self.call("PUT", f"/api/scenes/{sid}/acl", [{"kind": "user", "principal": "lee", "perm": "read"}])
+        etag = self.call("GET", f"/api/scenes/{sid}", user=lee).headers["etag"]
+        self.assertEqual(etag, '"r1.read"')
+        self.assertEqual(self.call("GET", f"/api/scenes/{sid}", user=lee, headers={"If-None-Match": etag}).code, 304)
+        self.call("PUT", f"/api/scenes/{sid}/acl", [{"kind": "user", "principal": "lee", "perm": "write"}])
+        r = self.call("GET", f"/api/scenes/{sid}", user=lee, headers={"If-None-Match": etag})
+        self.assertEqual((r.code, r.json()["level"]), (200, "write"))
 
     def test_conflict_carries_current(self):
         s = self.create()

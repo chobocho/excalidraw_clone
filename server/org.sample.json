@@ -1,0 +1,56 @@
+{
+  "depts": [
+    {
+      "code": "HQ",
+      "name": "본사",
+      "parent": null
+    },
+    {
+      "code": "DEV",
+      "name": "개발본부",
+      "parent": "HQ"
+    },
+    {
+      "code": "DEV1",
+      "name": "개발1팀",
+      "parent": "DEV"
+    },
+    {
+      "code": "DEV2",
+      "name": "개발2팀",
+      "parent": "DEV"
+    },
+    {
+      "code": "SALES",
+      "name": "영업본부",
+      "parent": "HQ"
+    }
+  ],
+  "users": [
+    {
+      "id": "kim",
+      "name": "김개발",
+      "dept": "DEV1"
+    },
+    {
+      "id": "lee",
+      "name": "이개발",
+      "dept": "DEV1"
+    },
+    {
+      "id": "park",
+      "name": "박개발",
+      "dept": "DEV2"
+    },
+    {
+      "id": "choi",
+      "name": "최본부",
+      "dept": "DEV"
+    },
+    {
+      "id": "jung",
+      "name": "정영업",
+      "dept": "SALES"
+    }
+  ]
+}

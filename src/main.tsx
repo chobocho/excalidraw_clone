@@ -2,7 +2,13 @@
 //
 // 원본의 excalidraw-app(협업·공유·Firebase·AI·PWA 가 붙은 웹 앱) 대신,
 // 편집기 컴포넌트(@excalidraw/excalidraw)만 가져와 얇게 감싼다.
-// 덧붙이는 것은 세 가지뿐이다: 브라우저 안 자동 저장(탭 사이 동기화 포함), 한국어/영어 전환, 기본 스티커.
+// 덧붙이는 것: 브라우저 안 자동 저장(탭 사이 동기화 포함), 한국어/영어 전환, 기본 스티커,
+// 그리고 서버가 있을 때만 켜지는 공유 게시물(server.ts, sharedSession.ts, SharedUI.tsx).
+//
+// 편집기에 보이는 그림은 둘 중 하나다(modeRef).
+//   "local"  : 이 브라우저의 로컬 그림. 지금까지의 자동 저장·탭 동기화가 돈다
+//   "shared" : 서버의 공유 게시물. SharedSession 이 서버와 맞춘다. 로컬 그림 저장은 멈춘다
+//              (공유 게시물의 내용이 로컬 그림을 덮어쓰지 않게. 바꾸는 중에 오는 onChange 도 로컬로 보내지 않는다)
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -36,6 +42,11 @@ import {
   readScene,
   writeLibrary,
 } from "./persistence";
+import { api as serverApi, OfflineError, probe, readSyncSetting, serverPossible, writeSyncSetting } from "./server";
+import type { Level, Me, SyncSetting } from "./server";
+import { AclDialog, ScenesDialog, SyncBadge } from "./SharedUI";
+import { SharedSession } from "./sharedSession";
+import type { SyncStatus } from "./sharedSession";
 import { local, stamp } from "./storage";
 import { stickerFiles, stickerLibrary } from "./stickers";
 
@@ -65,6 +76,22 @@ const TEXT = {
     restoreStickers: "기본 스티커 다시 넣기",
     storageFull: "브라우저 저장 공간이 부족해 자동 저장하지 못했습니다. 메뉴의 '다른 이름으로 저장'으로 파일로 내려받아 주세요.",
     reloaded: "다른 탭에서 바꾼 그림을 불러왔습니다.",
+    headingServer: "그림은 이 브라우저에 자동 저장됩니다. 오른쪽 위에서 공유 게시물을 열거나 올릴 수 있습니다.",
+    syncOn: "서버 동기화: 켜짐",
+    syncOff: "서버 동기화: 꺼짐 (켜기)",
+    syncProbing: "서버에 연결하는 중…",
+    syncAutoOff: "서버가 응답하지 않아 동기화를 껐습니다. 메뉴에서 다시 켤 수 있습니다.",
+    syncConnectFailed: "서버에 연결하지 못했습니다. 동기화는 꺼진 채로 둡니다.",
+    syncConnected: "서버에 연결했습니다.",
+    sharedScenes: "공유 게시물…",
+    shareSettings: "공유 설정…",
+    backToLocal: "로컬 그림으로 돌아가기",
+    openFailed: "게시물을 열 수 없습니다. 지워졌거나 권한이 없습니다.",
+    openOffline: "서버에 연결할 수 없어 게시물을 열지 못했습니다.",
+    lost: "게시물이 지워졌거나 권한이 회수되어 로컬 그림으로 돌아왔습니다.",
+    published: "게시물로 올렸습니다. 로컬 그림은 그대로 남아 있습니다.",
+    publishFailed: "올리지 못했습니다. 서버 연결을 확인하세요.",
+    shareSaved: "공유 설정을 저장했습니다.",
   },
   en: {
     heading: "Runs from this single file, no server. Drawings are saved in this browser.",
@@ -72,6 +99,22 @@ const TEXT = {
     restoreStickers: "Restore default stickers",
     storageFull: "Autosave failed: browser storage is full. Use 'Save to…' in the menu to download a file.",
     reloaded: "Loaded changes made in another tab.",
+    headingServer: "Drawings are saved in this browser. Open or publish shared drawings from the top right.",
+    syncOn: "Server sync: on",
+    syncOff: "Server sync: off (turn on)",
+    syncProbing: "Connecting to the server…",
+    syncAutoOff: "The server did not respond, so sync was turned off. You can turn it on from the menu.",
+    syncConnectFailed: "Could not reach the server. Sync stays off.",
+    syncConnected: "Connected to the server.",
+    sharedScenes: "Shared drawings…",
+    shareSettings: "Sharing…",
+    backToLocal: "Back to local drawing",
+    openFailed: "Cannot open this drawing. It was deleted or you have no access.",
+    openOffline: "Cannot reach the server to open this drawing.",
+    lost: "The drawing was deleted or access was revoked. Switched back to the local drawing.",
+    published: "Published. Your local drawing is kept as it was.",
+    publishFailed: "Could not publish. Check the server connection.",
+    shareSaved: "Sharing saved.",
   },
 } as const;
 
@@ -108,10 +151,29 @@ const loadInitialData = async (
   return { elements: scene.elements, appState: scene.appState, files, libraryItems };
 };
 
+/** 서버 연결 상태. unavailable 은 file:// 로 열어 서버가 있을 수 없는 경우 */
+type ServerState =
+  | { kind: "unavailable" }
+  | { kind: "off"; reason: SyncSetting["reason"] }
+  | { kind: "probing" }
+  | { kind: "on"; me: Me };
+type SharedView = { id: string; title: string; level: Level; status: SyncStatus };
+
+/** 주소의 #scene=… (공유 게시물 링크) */
+const sceneFromHash = () => new URLSearchParams(location.hash.slice(1)).get("scene");
+const setSceneHash = (id: string | null) =>
+  history.replaceState(null, "", id ? `#scene=${encodeURIComponent(id)}` : location.pathname + location.search);
+
 // ── 화면 ────────────────────────────────────────────────────────────────
 const App = () => {
   const [lang, setLang] = useState<Lang>(initialLang);
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
+  const [server, setServer] = useState<ServerState>(() =>
+    serverPossible() ? { kind: "probing" } : { kind: "unavailable" },
+  );
+  const [shared, setShared] = useState<SharedView | null>(null);
+  const [dialog, setDialog] = useState<null | "scenes" | "acl">(null);
+  const [theme, setTheme] = useState<"light" | "dark">("light");
   const text = TEXT[lang];
 
   // 초기 데이터는 한 번만 만든다(언어를 바꿔도 장면을 다시 읽지 않는다)
@@ -135,6 +197,11 @@ const App = () => {
   const warned = useRef(false);
   /** 다른 탭의 내용을 편집기에 넣는 중. 그 때문에 생기는 onLibraryChange 를 다시 저장하지 않는다 */
   const applyingRemote = useRef(false);
+  /** 편집기에 보이는 것이 로컬 그림인가 공유 게시물인가(맨 위 주석) */
+  const modeRef = useRef<"local" | "shared">("local");
+  const sessionRef = useRef<SharedSession | null>(null);
+  const meRef = useRef<Me | null>(null);
+  const themeRef = useRef(theme);
 
   const warnStorageFull = useCallback(() => {
     if (!warned.current) {
@@ -155,7 +222,7 @@ const App = () => {
    */
   const adoptOtherTab = useCallback((): boolean => {
     const editor = apiRef.current;
-    if (!editor || !stamp.changedElsewhere()) {
+    if (!editor || modeRef.current !== "local" || !stamp.changedElsewhere()) {
       return false;
     }
     stamp.markSeen();
@@ -195,7 +262,7 @@ const App = () => {
     timer.current = 0;
     deferred.current = false;
     const state = latest.current;
-    if (!state) {
+    if (!state || modeRef.current !== "local") {
       return;
     }
     // 다른 탭이 그사이 저장했다면 그대로 쓰지 않는다: 이 탭이 연 때의 도형으로 그 탭의 그림을 덮어쓴다.
@@ -233,6 +300,14 @@ const App = () => {
 
   const onChange = useCallback(
     (elements: readonly ExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
+      if (appState.theme !== themeRef.current) {
+        themeRef.current = appState.theme; // 대화 상자 색을 편집기 테마에 맞춘다
+        setTheme(appState.theme);
+      }
+      if (modeRef.current === "shared") {
+        sessionRef.current?.onChange(elements); // 세션이 열리는 중(null)이면 버린다: 로컬 그림이 아니다
+        return;
+      }
       latest.current = { elements, appState, files };
       schedule();
     },
@@ -259,11 +334,19 @@ const App = () => {
     //   beforeunload 는 모바일에서 안 불리는 일이 많아 pagehide 를 쓴다.
     // 올 때(보임·창 포커스): 다른 탭이 그동안 저장했는지 본다. 창 두 개를 나란히 띄운 경우를 위해 focus 도 본다.
     const leave = () => {
+      if (modeRef.current === "shared") {
+        sessionRef.current?.persistNow();
+        return;
+      }
       if (timer.current || deferred.current) {
         flush();
       }
     };
     const arrive = () => {
+      if (modeRef.current === "shared") {
+        sessionRef.current?.kick(0);
+        return;
+      }
       adoptOtherTab();
       if (deferred.current) {
         deferred.current = false;
@@ -283,6 +366,178 @@ const App = () => {
       window.removeEventListener("focus", arrive);
     };
   }, [flush, adoptOtherTab, schedule]);
+
+  // ── 공유 게시물 ───────────────────────────────────────────────────────
+  const toast = useCallback((message: string, duration = 4000) => {
+    apiRef.current?.setToast({ message, duration });
+  }, []);
+
+  /** 로컬 그림으로 돌아간다: 세션을 닫고, 저장해 둔 로컬 그림을 다시 편집기에 넣는다 */
+  const showLocal = useCallback(async () => {
+    const editor = apiRef.current;
+    const prev = sessionRef.current;
+    sessionRef.current = null; // 닫는 동안 오는 onChange 는 버려진다(mode 는 아직 shared)
+    setShared(null);
+    setSceneHash(null);
+    await prev?.close();
+    if (!editor) {
+      modeRef.current = "local";
+      return;
+    }
+    const elements = restoreElements(readScene().elements, null);
+    sceneWriter.markSaved(elements); // 저장소에서 읽은 그대로이므로 다시 쓰지 않는다
+    stamp.markSeen();
+    editor.updateScene({ elements, captureUpdate: CaptureUpdateAction.NEVER });
+    editor.history.clear(); // 공유 게시물의 되돌리기 기록을 로컬 그림에 남기지 않는다
+    modeRef.current = "local";
+    editor.addFiles(await readFiles());
+  }, []);
+
+  const callbacks = useMemo(
+    () => ({
+      onStatus: (status: SyncStatus) => setShared((v) => (v ? { ...v, status } : v)),
+      onLevel: (level: Level) => setShared((v) => (v ? { ...v, level } : v)),
+      onLost: () => {
+        toast(textRef.current.lost, 6000);
+        void showLocal();
+      },
+    }),
+    [toast, showLocal],
+  );
+
+  /** 로컬 그림을 떠난다: 밀린 저장을 끝내고 로컬 저장을 멈춘다 */
+  const leaveLocal = useCallback(() => {
+    if (modeRef.current === "local") {
+      flush();
+    }
+    window.clearTimeout(timer.current);
+    timer.current = 0;
+    deferred.current = false;
+    latest.current = null;
+    modeRef.current = "shared";
+  }, [flush]);
+
+  const openShared = useCallback(
+    async (id: string) => {
+      const editor = apiRef.current;
+      const me = meRef.current;
+      if (!editor || !me) {
+        return;
+      }
+      if (sessionRef.current?.id === id) {
+        setDialog(null);
+        return;
+      }
+      const prev = sessionRef.current;
+      leaveLocal();
+      sessionRef.current = null;
+      await prev?.close();
+      try {
+        const s = await SharedSession.open(editor, id, me, callbacks);
+        sessionRef.current = s;
+        setShared({ id, title: s.title, level: s.level, status: s.status });
+        editor.history.clear();
+        setSceneHash(id);
+        setDialog(null);
+      } catch (e) {
+        toast(e instanceof OfflineError ? textRef.current.openOffline : textRef.current.openFailed, 6000);
+        await showLocal();
+      }
+    },
+    [callbacks, leaveLocal, showLocal, toast],
+  );
+
+  /** 지금 편집기의 그림을 새 게시물로 올린다(공유 게시물을 보던 중이면 그 사본이 된다) */
+  const publish = useCallback(
+    async (title: string) => {
+      const editor = apiRef.current;
+      const me = meRef.current;
+      if (!editor || !me) {
+        return;
+      }
+      let summary;
+      try {
+        summary = await serverApi.createScene(title, []);
+      } catch {
+        toast(textRef.current.publishFailed, 6000);
+        return;
+      }
+      const prev = sessionRef.current;
+      leaveLocal();
+      sessionRef.current = null;
+      await prev?.close();
+      const s = SharedSession.adopt(editor, summary.id, summary.title, me, callbacks);
+      sessionRef.current = s;
+      setShared({ id: s.id, title: s.title, level: s.level, status: "saving" });
+      setSceneHash(s.id);
+      setDialog(null);
+      toast(textRef.current.published);
+    },
+    [callbacks, leaveLocal, toast],
+  );
+
+  /** 서버에 연결해 본다. 처음(manual=false)에는 실패하면 조용히 끄고, 사용자가 켠 것이면 결과를 알린다 */
+  const connect = useCallback(
+    async (manual: boolean) => {
+      setServer({ kind: "probing" });
+      const me = await probe();
+      if (!me) {
+        // 꺼짐을 기억해 다음에 열 때 기다리지 않는다. 다시 켜는 것은 사용자가 한다
+        await writeSyncSetting(false, "no-server");
+        setServer({ kind: "off", reason: "no-server" });
+        toast(manual ? textRef.current.syncConnectFailed : textRef.current.syncAutoOff, 6000);
+        return;
+      }
+      meRef.current = me;
+      if (manual) {
+        await writeSyncSetting(true, "user");
+        toast(textRef.current.syncConnected);
+      }
+      setServer({ kind: "on", me });
+      const id = sceneFromHash();
+      if (id) {
+        await openShared(id);
+      }
+    },
+    [openShared, toast],
+  );
+
+  // 처음 한 번: 설정이 켜져 있으면 서버에 연결해 본다(편집기는 기다리지 않고 로컬 그림으로 먼저 뜬다)
+  const started = useRef(false);
+  useEffect(() => {
+    if (!api || started.current || !serverPossible()) {
+      return;
+    }
+    started.current = true; // StrictMode 의 이중 실행에도 한 번만
+    void readSyncSetting().then((st) =>
+      st.on ? connect(false) : setServer({ kind: "off", reason: st.reason }),
+    );
+  }, [api, connect]);
+
+  const toggleSync = useCallback(async () => {
+    if (server.kind === "on") {
+      if (modeRef.current === "shared") {
+        await showLocal();
+      }
+      meRef.current = null;
+      await writeSyncSetting(false, "user");
+      setServer({ kind: "off", reason: "user" });
+    } else if (server.kind === "off") {
+      await connect(true);
+    }
+  }, [server, showLocal, connect]);
+
+  // 주소창에 다른 게시물 링크를 붙여 넣으면 그 게시물을 연다
+  useEffect(() => {
+    const onHash = () => {
+      const id = sceneFromHash();
+      if (id && meRef.current && id !== sessionRef.current?.id) {
+        void openShared(id);
+      }
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [openShared]);
 
   // 라이브러리 미리보기가 스티커 그림을 찾을 수 있게 편집기의 파일 목록을 알려 준다
   useEffect(() => {
@@ -309,7 +564,9 @@ const App = () => {
     });
   };
 
+  const online = server.kind === "on";
   return (
+    <>
     <Excalidraw
       onExcalidrawAPI={setApi}
       initialData={initialData}
@@ -323,6 +580,17 @@ const App = () => {
       isCollaborating={false}
       validateEmbeddable={false} // 모든 웹 임베드(유튜브 등)를 거부한다. 인터넷이 필요하다
       UIOptions={{ tools: { image: true } }}
+      viewModeEnabled={shared?.level === "read"}
+      renderTopRightUI={() =>
+        online ? (
+          <SyncBadge
+            lang={lang}
+            title={shared?.title ?? null}
+            status={shared?.status ?? null}
+            onClick={() => setDialog("scenes")}
+          />
+        ) : null
+      }
     >
       <MainMenu>
         <MainMenu.DefaultItems.LoadScene />
@@ -336,6 +604,34 @@ const App = () => {
         <MainMenu.Item onSelect={restoreStickers} icon={<StickerIcon />}>
           {text.restoreStickers}
         </MainMenu.Item>
+        {server.kind !== "unavailable" && (
+          <>
+            <MainMenu.Separator />
+            <MainMenu.Item
+              onSelect={() => void toggleSync()}
+              icon={<CloudIcon />}
+              disabled={server.kind === "probing"}
+              data-testid="sync-toggle"
+            >
+              {server.kind === "on" ? text.syncOn : server.kind === "probing" ? text.syncProbing : text.syncOff}
+            </MainMenu.Item>
+            {online && (
+              <MainMenu.Item onSelect={() => setDialog("scenes")} icon={<ListIcon />} data-testid="open-scenes">
+                {text.sharedScenes}
+              </MainMenu.Item>
+            )}
+            {online && shared?.level === "owner" && (
+              <MainMenu.Item onSelect={() => setDialog("acl")} icon={<ShareIcon />} data-testid="open-acl">
+                {text.shareSettings}
+              </MainMenu.Item>
+            )}
+            {shared && (
+              <MainMenu.Item onSelect={() => void showLocal()} icon={<HomeIcon />} data-testid="back-to-local">
+                {text.backToLocal}
+              </MainMenu.Item>
+            )}
+          </>
+        )}
         <MainMenu.Separator />
         {/* 밝음·어두움 두 가지만 고른다("시스템 설정 따름" 은 원본 앱이 테마를 직접 관리할 때 쓴다) */}
         <MainMenu.DefaultItems.ToggleTheme allowSystemTheme={false} />
@@ -365,7 +661,7 @@ const App = () => {
           <WelcomeScreen.Center.Logo>
             <img className="clone-logo" src={logo} alt="" width={96} height={96} />
           </WelcomeScreen.Center.Logo>
-          <WelcomeScreen.Center.Heading>{text.heading}</WelcomeScreen.Center.Heading>
+          <WelcomeScreen.Center.Heading>{online ? text.headingServer : text.heading}</WelcomeScreen.Center.Heading>
           <WelcomeScreen.Center.Menu>
             <WelcomeScreen.Center.MenuItemLoadScene />
             <WelcomeScreen.Center.MenuItemHelp />
@@ -373,8 +669,44 @@ const App = () => {
         </WelcomeScreen.Center>
       </WelcomeScreen>
     </Excalidraw>
+    {dialog === "scenes" && online && (
+      <ScenesDialog
+        lang={lang}
+        theme={theme}
+        currentId={shared?.id ?? null}
+        onOpen={(id) => void openShared(id)}
+        onPublish={publish}
+        onDeleted={(id) => id === sessionRef.current?.id && void showLocal()}
+        onClose={() => setDialog(null)}
+      />
+    )}
+    {dialog === "acl" && shared && (
+      <AclDialog
+        lang={lang}
+        theme={theme}
+        sceneId={shared.id}
+        title={shared.title}
+        onClose={() => setDialog(null)}
+        onSaved={() => {
+          setDialog(null);
+          toast(text.shareSaved);
+        }}
+      />
+    )}
+    </>
   );
 };
+
+// 메뉴 아이콘: 편집기 아이콘과 같은 24칸 선 그림
+const Svg = ({ d }: { d: string }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d={d} />
+  </svg>
+);
+const CloudIcon = () => <Svg d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 9.5 4.25 4.25 0 0 0 7 18z" />;
+const ListIcon = () => <Svg d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />;
+const ShareIcon = () => <Svg d="M16 8a3 3 0 1 0 0-.01M8 15a3 3 0 1 0 0-.01M16 22a3 3 0 1 0 0-.01M10.6 13.5l2.8-1.6M10.6 16.5l2.8 1.6" />;
+const HomeIcon = () => <Svg d="M4 11l8-7 8 7v9h-5v-6H9v6H4z" />;
 
 /** 메뉴의 스티커 아이콘(별). 편집기 아이콘과 같은 24칸 선 그림 */
 const StickerIcon = () => (
