@@ -12,7 +12,9 @@
 
 const PREFIX = "excalidraw-clone:";
 const DB_NAME = "excalidraw-clone";
-const STORES = ["files", "library"] as const;
+// settings: 동기화 사용 여부 같은 이 브라우저의 설정(버전 2 에서 추가. 열 때 없으면 만든다)
+const STORES = ["files", "library", "settings"] as const;
+const DB_VERSION = 2;
 type StoreName = typeof STORES[number];
 
 export const local = {
@@ -29,6 +31,13 @@ export const local = {
       return true;
     } catch {
       return false; // 한도 초과 또는 접근 금지
+    }
+  },
+  remove(key: string) {
+    try {
+      localStorage.removeItem(PREFIX + key);
+    } catch {
+      // 접근 금지: 지울 것도 없다
     }
   },
 };
@@ -68,7 +77,7 @@ let dbPromise: Promise<IDBDatabase | null> | null = null;
 const openDB = () =>
   (dbPromise ??= new Promise<IDBDatabase | null>((resolve) => {
     try {
-      const req = indexedDB.open(DB_NAME, 1);
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
         for (const name of STORES) {
           if (!req.result.objectStoreNames.contains(name)) {
@@ -115,6 +124,9 @@ export const idb = {
   /** 값. 없거나 읽지 못하면 undefined */
   get: async <T>(store: StoreName, key: string) =>
     (await tx<T>(store, "readonly", (s) => s.get(key))).value,
+  /** 지운다 */
+  del: async (store: StoreName, key: string) =>
+    (await tx(store, "readwrite", (s) => void s.delete(key))).ok,
   /** 저장소의 모든 값. 키 순서로 온다 */
   values: async <T>(store: StoreName) =>
     (await tx<T[]>(store, "readonly", (s) => s.getAll())).value,

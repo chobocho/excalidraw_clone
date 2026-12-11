@@ -3,3 +3,7 @@ release/index.dev.html
 tests/.shots/
 tools/.cache/
 __pycache__/
+__pycache__/
+*.db
+*.db-wal
+*.db-shm

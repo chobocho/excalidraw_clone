@@ -7,7 +7,8 @@
   "scripts": {
     "build": "node tools/npm_offline.mjs install && node build.mjs",
     "build:dev": "node tools/npm_offline.mjs install && node build.mjs --dev",
-    "test": "node tests/smoke.mjs",
+    "test": "node tests/smoke.mjs && cd server && python3 -m unittest discover -s tests && cd .. && node tests/shared.mjs",
+    "serve": "cd server && python3 -m excalidraw_server",
     "vendor:npm": "node tools/npm_offline.mjs fetch"
   },
   "dependencies": {

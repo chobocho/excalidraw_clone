@@ -108,7 +108,7 @@ const idbKeys = (page, store) =>
   page.evaluate(
     (store) =>
       new Promise((resolve) => {
-        const q = indexedDB.open("excalidraw-clone", 1);
+        const q = indexedDB.open("excalidraw-clone");
         q.onsuccess = () => {
           const r = q.result.transaction(store).objectStore(store).getAllKeys();
           r.onsuccess = () => {
@@ -290,7 +290,7 @@ section("라이브러리에만 있는 그림 파일");
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
   await p.evaluate(async (PNG) => {
     const db = await new Promise((r) => {
-      const q = indexedDB.open("excalidraw-clone", 1);
+      const q = indexedDB.open("excalidraw-clone");
       q.onsuccess = () => r(q.result);
     });
     const put = (store, key, val) =>
@@ -364,7 +364,7 @@ section("안 쓰이는 그림 파일의 유예");
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
   await p.evaluate(async (PNG) => {
     const db = await new Promise((r) => {
-      const q = indexedDB.open("excalidraw-clone", 1);
+      const q = indexedDB.open("excalidraw-clone");
       q.onsuccess = () => r(q.result);
     });
     await new Promise((r) => {

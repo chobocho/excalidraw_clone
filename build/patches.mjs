@@ -35,6 +35,15 @@ export const STUBS = {
 
 /** 파일 안의 문자열 하나를 바꾼다. find 가 없으면 빌드가 실패한다. */
 export const PATCHES = [
+  // 편집기는 unload 이벤트에서 onBlur() 를 부른다. 최신 Chromium 은 http(s) 페이지에서 unload 를 기본으로 막고
+  // 콘솔에 "Permissions policy violation: unload is not allowed" 를 남긴다(서버에서 열 때만. file:// 은 아님).
+  // 권장 대체인 pagehide 로 바꾼다. 페이지를 떠날 때 불린다는 뜻은 같다(뒤로 가기 캐시와도 어울린다).
+  {
+    file: "excalidraw/components/App.tsx",
+    why: "unload 대신 pagehide 로 떠남을 받는다",
+    find: "addEventListener(this.ownerWindow, EVENT.UNLOAD, this.onUnload, false),",
+    replace: 'addEventListener(this.ownerWindow, "pagehide", this.onUnload, false),',
+  },
   // 추가 도구 메뉴의 "Generate" 제목. 그 아래 항목(AI, Mermaid)이 모두 없으므로 제목도 감춘다.
   // 항목 자체(웹 임베드, Mermaid)는 src/app.css 에서 data-testid 로 감춘다.
   ...["excalidraw/components/Toolbar.tsx", "excalidraw/components/MobileToolbar.tsx"].map(
