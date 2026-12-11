@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const { chromium } = createRequire(import.meta.url)("playwright");
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const URL_ = pathToFileURL(path.join(ROOT, "index.html")).href;
+const URL_ = pathToFileURL(path.join(ROOT, "release/index.html")).href;
 const SHOTS = process.argv.includes("--shots");
 const shotDir = path.join(ROOT, "tests/.shots");
 if (SHOTS) {

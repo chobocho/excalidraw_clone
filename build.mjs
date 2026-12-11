@@ -7,16 +7,49 @@
 //   - 글꼴·그림은 파일로 두지 않고 data URL 로 넣는다
 // C/C++ 의 정적 링크, Go 의 단일 바이너리와 같은 생각이다(의존성을 실행 파일 하나에 다 넣는다).
 //
-// 사용: node build.mjs          (압축한 배포용, ./index.html)
-//       node build.mjs --dev    (압축하지 않음, 디버깅용)
+// 사용: ./build.sh               (폐쇄망용: 보관한 패키지를 풀고 이 스크립트를 돌린다)
+//       node build.mjs          (압축한 배포용, release/index.html)
+//       node build.mjs --dev    (압축하지 않음, 디버깅용, release/index.dev.html)
 
-import { build } from "esbuild";
 import { sassPlugin } from "esbuild-sass-plugin";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { PATCHES, STUBS } from "./build/patches.mjs";
+
+// ── 0. 번들러 고르기 ──────────────────────────────────────────────────────
+// 네이티브 esbuild 가 이 플랫폼용으로 보관돼 있으면 그것을 쓰고(빠르고 안정적),
+// 없으면 esbuild-wasm 으로 간다. 둘은 API 가 같다. tools/npm_offline.mjs 의 NATIVE 참고.
+const loadBundler = async () => {
+  try {
+    const native = await import("esbuild");
+    await native.transform("0"); // 바이너리가 실제로 실행되는지 본다(import 만으로는 알 수 없다)
+    return { esbuild: native, kind: "native" };
+  } catch {
+    return { esbuild: await import("esbuild-wasm"), kind: "wasm" };
+  }
+};
+const { esbuild, kind: bundlerKind } = await loadBundler();
+
+/**
+ * esbuild-wasm 은 결과를 자식 프로세스의 표준 출력으로 넘기다 가끔 죽는다("The service was stopped").
+ * 입력이 같으면 결과도 같으므로 몇 번 다시 해 본다. 네이티브는 한 번에 끝난다.
+ */
+const build = async (options) => {
+  const tries = bundlerKind === "wasm" ? 4 : 1;
+  for (let i = 1; ; i++) {
+    try {
+      return await esbuild.build(options);
+    } catch (e) {
+      // 소스 오류(e.errors 가 채워져 있다)는 다시 해도 같으므로 바로 알린다
+      if (i >= tries || e.errors?.length) {
+        throw e;
+      }
+      console.warn(`esbuild-wasm 이 멈춰 다시 시도합니다 (${i}/${tries - 1})`);
+    }
+  }
+};
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PKGS = path.join(ROOT, "vendor/excalidraw/packages");
@@ -241,7 +274,8 @@ const html = fs
   .replace("/*__JS__*/", () => js)
   .replace("__ICON__", () => `data:image/png;base64,${icon.toString("base64")}`);
 
-const target = path.join(ROOT, DEV ? "index.dev.html" : "index.html");
+const target = path.join(ROOT, "release", DEV ? "index.dev.html" : "index.html");
+fs.mkdirSync(path.dirname(target), { recursive: true });
 fs.writeFileSync(target, html);
 
 // 무엇이 용량을 차지하는지 요약(--dev 가 아닐 때 압축 후 크기)
@@ -260,7 +294,7 @@ for (const [file, { bytesInOutput }] of inputs) {
 }
 const top = Object.entries(groups).sort((a, b) => b[1] - a[1]).slice(0, 8);
 const kb = (n) => `${(n / 1024).toFixed(0)} KB`;
-console.log(`✔ ${path.relative(ROOT, target)}  ${kb(html.length)}  (JS ${kb(js.length)}, CSS ${kb(css.length)})  ${Date.now() - t0} ms`);
+console.log(`✔ ${path.relative(ROOT, target)}  [esbuild ${bundlerKind}]  ${kb(html.length)}  (JS ${kb(js.length)}, CSS ${kb(css.length)})  ${Date.now() - t0} ms`);
 for (const [k, v] of top) {
   console.log(`   ${kb(v).padStart(8)}  ${k}`);
 }

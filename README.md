@@ -3,13 +3,15 @@
 [Excalidraw](https://github.com/excalidraw/excalidraw) 소스로 만드는, **서버 없이 더블클릭으로 열리는 `index.html` 한 개**입니다.
 
 - 파일 하나(약 2 MB)에 편집기·스타일·그림이 모두 들어 있습니다. 인터넷에 접속하지 않습니다.
+- **폐쇄망에서 쓰고, 폐쇄망에서 빌드합니다.** `./build.sh` 가 `release/index.html` 을 만듭니다.
 - 그림은 브라우저에 자동 저장되고, `.excalidraw` 파일·PNG·SVG 로 내보냅니다.
 - 원본의 온라인 기능은 뺀 **기능을 줄인 클론**입니다.
 - 원본에 없는 그림(아이콘, 로고, 스티커 16종)은 [gamemaker](https://github.com/chobocho/gamemaker) 의 도트 엔진으로 그렸습니다.
 
 ## 쓰기
 
-저장소의 `index.html` 을 브라우저로 엽니다. 설치도 빌드도 필요 없습니다.
+저장소의 `release/index.html` 을 브라우저로 엽니다. 설치도 빌드도 필요 없습니다.
+이 파일 하나만 다른 컴퓨터로 복사해도 됩니다.
 
 ## 원본과 다른 점
 
@@ -36,23 +38,41 @@
 `index.html` 을 다른 폴더로 옮기거나 다른 브라우저로 열면 전에 그린 그림이 보이지 않습니다.
 오래 둘 그림은 메뉴의 **다른 이름으로 저장** 으로 `.excalidraw` 파일로 내려받아 두세요.
 
-## 빌드
+## 빌드 (폐쇄망)
 
 ```bash
-npm install          # 처음 한 번. Node.js 22 이상
-npm run build        # → index.html (압축)
-npm run build:dev    # → index.dev.html (압축 안 함, 디버깅용)
-npm test             # index.html 을 file:// 로 열어 그려 보는 검사 (Playwright 가 전역에 있어야 함)
+./build.sh           # → release/index.html (압축)
+./build.sh --dev     # → release/index.dev.html (압축 안 함, 디버깅용)
+./build.sh --test    # 빌드한 뒤 release/index.html 을 file:// 로 열어 그려 보는 검사
 ```
 
-Excalidraw 소스는 `vendor/` 에 복사해 두었으므로 빌드할 때 원본 저장소에 접속하지 않습니다.
-npm 패키지(react 등)는 `npm install` 로 받습니다.
+**필요한 것은 Node.js 22 이상뿐이고, 빌드 중 네트워크에 접속하지 않습니다.** 저장소를 통째로 폐쇄망에 들이면 됩니다.
+
+| 필요한 것 | 어디에 있나 |
+|---|---|
+| Excalidraw 소스 | `vendor/excalidraw/` 에 복사 |
+| npm 패키지(react, sass 등 138개) | `vendor/npm/*.tgz` 에 보관. `build.sh` 가 `package-lock.json` 의 SHA-512 와 견준 뒤 `node_modules/` 에 풉니다. npm 명령은 쓰지 않습니다 |
+| 번들러 | 네이티브 esbuild (linux-x64, linux-arm64, win32-x64, darwin-arm64, darwin-x64). 그 밖의 플랫폼은 esbuild-wasm 으로 자동 전환 |
+| 그림 | `assets/` 에 PNG 로 포함 |
+
+같은 소스는 어느 플랫폼, 어느 번들러(네이티브/wasm)로 빌드해도 바이트까지 같은 `index.html` 이 나옵니다.
+
+`--test` 에는 Playwright 와 Chromium 이 전역에 설치돼 있어야 합니다(빌드에는 필요 없습니다).
+
+### 의존성을 바꿀 때 (인터넷 되는 곳에서)
+
+```bash
+npm install <패키지>           # package.json, package-lock.json 갱신
+npm run vendor:npm             # 잠금 파일에 맞춰 vendor/npm/*.tgz 를 받고, 빠진 것은 지움
+```
+
+네이티브 esbuild 를 보관할 플랫폼은 `tools/npm_offline.mjs` 의 `NATIVE` 목록에서 정합니다.
 
 ### 빌드가 하는 일
 
 ```
 src/main.tsx ─┐
-vendor/…      ├─ esbuild (IIFE 한 덩어리, 코드 분할 없음) ─▶ JS + CSS ─▶ src/index.template.html 에 끼움 ─▶ index.html
+vendor/…      ├─ esbuild (IIFE 한 덩어리, 코드 분할 없음) ─▶ JS + CSS ─▶ src/index.template.html 에 끼움 ─▶ release/index.html
 assets/*.png ─┘   └ build/patches.mjs 의 stub·패치 적용
 ```
 
@@ -92,8 +112,10 @@ gamemaker 의 `core/pixelart.py`(Canvas, 색상 이동 램프, 외곽선)와 `co
 
 | 경로 | 내용 |
 |---|---|
-| `index.html` | 빌드 결과물(배포용). 이것만 있으면 됩니다 |
-| `build.mjs`, `build/patches.mjs` | 빌드 스크립트, 원본과 달라지는 점 |
+| `release/index.html` | 빌드 결과물(배포용). 이것만 있으면 됩니다 |
+| `build.sh` | 폐쇄망 빌드: 보관한 패키지 풀기 → 묶기 |
+| `build.mjs`, `build/patches.mjs` | 묶는 스크립트, 원본과 달라지는 점 |
+| `tools/npm_offline.mjs`, `vendor/npm/` | npm 패키지 보관함과 그것을 받고 푸는 스크립트 |
 | `src/main.tsx` | 편집기를 감싸는 앱: 자동 저장, 언어 전환, 메뉴, 환영 화면 |
 | `src/storage.ts` | localStorage·IndexedDB 래퍼 |
 | `src/stickers.ts`, `src/libraryFiles.ts` | 기본 스티커 라이브러리 |

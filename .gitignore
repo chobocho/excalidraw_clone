@@ -1,5 +1,5 @@
 node_modules/
-index.dev.html
+release/index.dev.html
 tests/.shots/
 tools/.cache/
 __pycache__/

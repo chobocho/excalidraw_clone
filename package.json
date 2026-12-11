@@ -5,17 +5,13 @@
   "description": "Excalidraw 소스로 만드는, 서버 없이 열리는 단일 index.html",
   "license": "MIT",
   "scripts": {
-    "build": "node build.mjs",
-    "build:dev": "node build.mjs --dev",
-    "test": "node tests/smoke.mjs"
+    "build": "node tools/npm_offline.mjs install && node build.mjs",
+    "build:dev": "node tools/npm_offline.mjs install && node build.mjs --dev",
+    "test": "node tests/smoke.mjs",
+    "vendor:npm": "node tools/npm_offline.mjs fetch"
   },
   "dependencies": {
     "@braintree/sanitize-url": "6.0.2",
-    "@codemirror/commands": "^6.0.0",
-    "@codemirror/language": "^6.0.0",
-    "@codemirror/state": "^6.0.0",
-    "@codemirror/view": "^6.0.0",
-    "@lezer/highlight": "^1.0.0",
     "browser-fs-access": "0.38.0",
     "canvas-roundrect-polyfill": "0.0.1",
     "clsx": "1.1.1",
@@ -42,6 +38,7 @@
   "devDependencies": {
     "esbuild": "0.19.10",
     "esbuild-sass-plugin": "2.16.0",
-    "sass": "1.51.0"
+    "sass": "1.51.0",
+    "esbuild-wasm": "0.19.10"
   }
 }
