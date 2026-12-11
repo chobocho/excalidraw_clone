@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<!--
+  Excalidraw 클론 — 서버 없이 이 파일 하나로 동작합니다.
+  Excalidraw (c) Excalidraw contributors, MIT License. https://github.com/excalidraw/excalidraw
+  함께 묶인 라이브러리(react 등)의 고지: https://github.com/chobocho/excalidraw_clone/blob/main/THIRD_PARTY_NOTICES.md
+  이 파일은 빌드 결과물입니다. 고치려면 저장소의 src/ 를 고친 뒤 ./build.sh 를 돌리세요.
+-->
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Excalidraw 클론</title>
+    <link rel="icon" type="image/png" href="__ICON__" />
+    <style>
+      html, body, #root { height: 100%; margin: 0; overflow: hidden; }
+      /* 스크립트가 돌기 전(수 MB 를 파싱하는 동안) 보이는 글자 */
+      #root:empty::before {
+        content: "불러오는 중…";
+        display: flex; height: 100%; align-items: center; justify-content: center;
+        font: 16px system-ui, sans-serif; color: #868e96;
+      }
+    </style>
+    <style>/*__CSS__*/</style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>/*__JS__*/</script>
+  </body>
+</html>

@@ -1,0 +1,11 @@
+/* fonts/fonts.css(UI 글꼴 Assistant 의 woff2 @font-face)를 대신한다.
+   원본 스타일 곳곳이 font-family: "Assistant" 를 대체 글꼴 없이 쓰므로, 이름을 지우면
+   그 자리가 브라우저 기본 글꼴(명조)로 보인다. 그래서 같은 이름을 시스템 글꼴의 별명으로 둔다.
+   local() 은 앞에서부터 설치된 첫 글꼴을 쓴다: Windows, macOS, Android·ChromeOS, 리눅스 순.
+   한글처럼 그 글꼴에 없는 글자는 글자 단위로 --ui-font 의 다음 후보(system-ui)로 넘어간다. */
+@font-face {
+  font-family: "Assistant";
+  src: local("Segoe UI"), local("SF Pro Text"), local("Helvetica Neue"),
+    local("Roboto"), local("Noto Sans"), local("DejaVu Sans"), local("Arial");
+  font-weight: 100 900;
+}

@@ -1,0 +1,43 @@
+/* 이 클론이 덧붙인 화면 요소의 모양. 편집기 자체의 스타일은 원본 SCSS 그대로다. */
+
+/* 도트 로고는 확대해도 흐려지지 않게 최근접 표본화로 그린다 */
+.clone-logo {
+  image-rendering: pixelated;
+  display: block;
+}
+
+/* 메뉴 안의 언어 고르기: 이름은 왼쪽, 선택 상자는 오른쪽 */
+.clone-lang {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0 0.625rem;
+  font-size: 0.875rem;
+  color: var(--color-on-surface);
+}
+.clone-lang select {
+  flex: 0 1 auto;
+}
+
+/* ── 온라인이 필요한 UI 숨기기 ─────────────────────────────────────────
+   기능 자체는 빌드에서 뺐거나 주소를 비웠다. 여기서는 눌러도 되는 것이 없는 단추만 감춘다. */
+
+/* 라이브러리 사이드바의 "라이브러리 찾기"(libraries.excalidraw.com 으로 가는 링크) */
+.excalidraw .library-menu-browse-button {
+  display: none !important;
+}
+
+/* 글꼴 고르기의 "더 보기"(구글 글꼴 목록). 손글씨·보통·코드 세 가지만 남긴다 */
+.excalidraw [data-openpopup="fontFamily"],
+.excalidraw *:has(+ [data-openpopup="fontFamily"]) /* 단추 바로 앞의 구분선 */ {
+  display: none;
+}
+
+/* 추가 도구 메뉴의 "웹 임베드"(유튜브 등 외부 페이지)와 "Mermaid를 Excalidraw로".
+   원본에서 두 항목이 같은 data-testid 를 쓴다. 메뉴는 포털로 .excalidraw 밖(body 바로 아래)에
+   그려지므로 앞에 .excalidraw 를 붙이지 않는다. */
+[data-testid="toolbar-embeddable"] {
+  display: none !important; /* 원본의 .dropdown-menu-item 규칙(display: flex)이 더 구체적이다 */
+}

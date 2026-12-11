@@ -1,0 +1,5 @@
+node_modules/
+release/index.dev.html
+tests/.shots/
+tools/.cache/
+__pycache__/
