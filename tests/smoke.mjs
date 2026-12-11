@@ -326,6 +326,84 @@ section("라이브러리에만 있는 그림 파일");
 }
 
 // ════════════════════════════════════════════════════════════════════════
+section("숨은 탭");
+// 뒤에 숨은 탭은 타이머로 저장하지 않고, 다시 보일 때 저장한다(원본 앱의 isSavePaused 규칙)
+{
+  const c = await newContext();
+  const p = await openPage(c);
+  /** document.hidden·visibilityState 를 바꾼다. 알림(visibilitychange)은 따로 보낸다 */
+  const setHidden = (h) =>
+    p.evaluate((h) => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => h });
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (h ? "hidden" : "visible") });
+    }, h);
+  await p.keyboard.press("r");
+  await drag(p, 300, 250, 420, 340);
+  await waitSaved(p, "rectangle");
+  await setHidden(true); // 알림 없이 숨김 상태만: 떠날 때 저장(leave)을 거치지 않고 타이머만 돌게 한다
+  const before = await p.evaluate(() => window.__sceneWrites);
+  await p.keyboard.press("o");
+  await drag(p, 520, 250, 640, 340);
+  await p.waitForTimeout(900); // 저장 간격(400ms)의 두 배 넘게 기다린다
+  const after = await p.evaluate(() => window.__sceneWrites);
+  check("숨은 탭은 타이머로 저장하지 않는다", after === before && (await savedTypes(p)) === "rectangle", `${after - before}번 씀`);
+  await setHidden(false);
+  await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const shown = await waitSaved(p, "ellipse,rectangle");
+  check("다시 보이면 미룬 저장을 한다", shown === "ellipse,rectangle", shown);
+  await c.close();
+}
+
+// ════════════════════════════════════════════════════════════════════════
+section("안 쓰이는 그림 파일의 유예");
+// 캔버스에도 라이브러리에도 없는 그림 파일은 바로 지우지 않고, 하루 동안 아무도 안 썼을 때 지운다
+{
+  const c = await newContext();
+  const p = await openPage(c);
+  const PNG =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  await p.evaluate(async (PNG) => {
+    const db = await new Promise((r) => {
+      const q = indexedDB.open("excalidraw-clone", 1);
+      q.onsuccess = () => r(q.result);
+    });
+    await new Promise((r) => {
+      const t = db.transaction("files", "readwrite");
+      t.objectStore("files").put({ id: "orphan", dataURL: PNG, mimeType: "image/png", created: 1 }, "orphan");
+      t.oncomplete = r;
+    });
+    db.close();
+  }, PNG);
+  await p.reload();
+  await p.waitForSelector(".excalidraw canvas.interactive");
+  await p.keyboard.press("r");
+  await drag(p, 300, 300, 400, 380);
+  await waitSaved(p, "rectangle");
+  await p.waitForTimeout(300);
+  check("안 쓰이는 파일을 바로 지우지 않는다", (await idbKeys(p, "files")).includes("orphan"));
+  const seen = await p.evaluate(() => JSON.parse(localStorage.getItem("excalidraw-clone:file-seen") ?? "{}"));
+  check("유예 시계가 시작된다", typeof seen.orphan === "number", JSON.stringify(seen));
+  // 하루 넘게 지난 것으로 바꾸고 다시 저장하게 한다
+  await p.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem("excalidraw-clone:file-seen"));
+    s.orphan = Date.now() - 25 * 3600 * 1000;
+    localStorage.setItem("excalidraw-clone:file-seen", JSON.stringify(s));
+  });
+  await p.keyboard.press("o");
+  await drag(p, 500, 300, 600, 380);
+  await waitSaved(p, "ellipse,rectangle");
+  let gone = false;
+  for (let i = 0; i < 20 && !gone; i++) {
+    await p.waitForTimeout(100);
+    gone = !(await idbKeys(p, "files")).includes("orphan");
+  }
+  check("하루가 지나면 지운다", gone);
+  const left = await p.evaluate(() => JSON.parse(localStorage.getItem("excalidraw-clone:file-seen") ?? "{}"));
+  check("지운 파일은 시각 표에서도 빠진다", !("orphan" in left), JSON.stringify(left));
+  await c.close();
+}
+
+// ════════════════════════════════════════════════════════════════════════
 section("전체");
 check("콘솔 오류가 없다", errors.length === 0, errors.slice(0, 5).join(" | "));
 check("밖으로 나가는 요청이 없다", requests.length === 0, requests.slice(0, 5).join(" | "));

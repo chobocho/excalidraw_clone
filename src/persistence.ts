@@ -5,6 +5,8 @@
 //   1. 쓰기에 실패하면 "저장됨"으로 기록하지 않는다 → 다음 기회에 다시 쓴다
 //   2. 바뀐 것이 없으면 쓰지 않는다 → 마우스를 움직일 때마다 장면 전체를 직렬화하지 않는다
 //   3. 어디서 쓰이는지 모르는 그림 파일은 지우지 않는다 → 라이브러리를 아직 모르면 지우기를 미룬다
+//   4. 안 쓰이게 된 그림 파일도 바로 지우지 않는다 → FILE_GRACE_MS 동안 아무 탭도 쓰지 않았을 때만 지운다
+//      (원본 excalidraw-app 의 LocalFileManager.clearObsoleteFiles 와 같은 생각: 판단이 틀려도 데이터가 바로 사라지지 않는 안전망)
 import {
   getNonDeletedElements,
   hashElementsVersion,
@@ -101,11 +103,33 @@ export const createSceneWriter = () => {
 
 // ── 그림 파일 쓰기 ──────────────────────────────────────────────────────
 
+/** 안 쓰이는 그림 파일을 지우기 전에 기다리는 시간. 원본 앱과 같은 하루 */
+export const FILE_GRACE_MS = 24 * 3600 * 1000;
+/** 마지막으로 쓰인 시각을 이 간격보다 자주 갱신하지 않는다(매 저장마다 localStorage 를 쓰지 않게) */
+const SEEN_REFRESH_MS = 3600 * 1000;
+
+/**
+ * 그림 파일별 "마지막으로 쓰인 시각" 표(id → ms). localStorage 에 둔다.
+ *   - 원본은 파일 레코드 안의 lastRetrieved 를 고쳐 쓰지만, 그러면 큰 data URL 을 통째로 다시 써야 한다.
+ *     여기서는 id 와 숫자만 담은 작은 표를 따로 두어 갱신 비용을 O(파일 수 × 수십 바이트)로 줄인다.
+ *   - localStorage 라서 탭 사이에 바로 공유된다: 한 탭이 쓰는 파일을 다른 탭이 지우지 않는다.
+ * 읽지 못하거나 깨졌으면 빈 표: 그러면 모든 파일이 "방금 본 것" 이 되어 지우기가 하루 미뤄질 뿐이다(안전한 쪽).
+ */
+const readSeen = (): Record<string, number> => {
+  try {
+    const v = JSON.parse(local.get("file-seen") ?? "{}");
+    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+};
+
 /**
  * 쓰이는 그림 파일만 IndexedDB 에 남긴다(없는 것은 넣고, 안 쓰는 것은 지운다).
  * IndexedDB 에 있는 id 는 메모리 집합으로 기억해, 매번 큰 data URL 을 다시 쓰지 않는다.
  *
  * "쓰인다" = 캔버스의 그림 도형 ∪ 라이브러리 항목 안의 그림 도형.
+ * 안 쓰이는 파일은 FILE_GRACE_MS 가 지나야 지운다(그 사이 되돌리기·다른 탭에서 다시 쓰일 수 있다).
  * 라이브러리를 모르는 동안(setLibrary 전)은 지우지 않는다: 라이브러리에만 있는 그림을 지울 수 있다.
  */
 export const createFileSync = () => {
@@ -153,7 +177,43 @@ export const createFileSync = () => {
             puts.push([id, files[id]]);
           }
         }
-        const deletes = library ? [...stored].filter((id) => !used.has(id)) : [];
+        // 지울 후보: 캔버스에도 라이브러리에도 없고, 마지막으로 쓰인 지 FILE_GRACE_MS 가 지난 것.
+        // 표에 없는 파일(이 기능 이전에 저장된 것, 표를 못 읽은 경우)은 지금부터 시간을 잰다.
+        const now = Date.now();
+        const seen = readSeen();
+        let seenChanged = false;
+        const touch = (id: string) => {
+          seen[id] = now;
+          seenChanged = true;
+        };
+        for (const id of used) {
+          if (!(now - (seen[id] ?? 0) < SEEN_REFRESH_MS)) {
+            touch(id); // 쓰이는 중: 시계를 다시 맞춘다
+          }
+        }
+        const deletes: string[] = [];
+        if (library) {
+          for (const id of stored) {
+            if (used.has(id)) {
+              continue;
+            }
+            if (seen[id] === undefined) {
+              touch(id);
+            } else if (now - seen[id] > FILE_GRACE_MS) {
+              deletes.push(id);
+            }
+          }
+        }
+        // 표에 남은 id 중 저장소에도 없고 쓰이지도 않는 것은 정리한다(표가 끝없이 자라지 않게)
+        for (const id of Object.keys(seen)) {
+          if (!stored.has(id) && !used.has(id)) {
+            delete seen[id];
+            seenChanged = true;
+          }
+        }
+        if (seenChanged) {
+          local.set("file-seen", JSON.stringify(seen)); // 실패해도 괜찮다: 다음에 다시 잰다(지우기만 늦어진다)
+        }
         if (!puts.length && !deletes.length) {
           return true;
         }
@@ -163,6 +223,11 @@ export const createFileSync = () => {
         if (ok) {
           puts.forEach(([id]) => stored!.add(id));
           deletes.forEach((id) => stored!.delete(id));
+          if (deletes.length) {
+            const after = readSeen();
+            deletes.forEach((id) => delete after[id]);
+            local.set("file-seen", JSON.stringify(after));
+          }
           stamp.bump(); // 다른 탭이 새 그림 파일을 읽어 가게 한다
         }
         return ok;
