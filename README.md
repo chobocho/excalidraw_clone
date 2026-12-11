@@ -164,6 +164,8 @@ gunicorn -w 4 'excalidraw_server.wsgi:application'                              
 
 ### 포팅할 때 채울 것
 
+AI 코딩 에이전트에게 포팅을 맡길 때는 [`docs/PORTING_FOR_AI.md`](docs/PORTING_FOR_AI.md) 를 주세요. 불변 조건, 작업 순서, 완료 조건, 검증 절차가 들어 있습니다.
+
 | 곳 | 할 일 |
 |---|---|
 | 프록시 | 로그인 확인 뒤 `X-User-Id`·`X-User-Dept`(·`X-User-Name`) 를 붙여 `/` 와 `/api/` 를 이 서버로 넘깁니다. **브라우저가 보낸 같은 이름의 헤더는 지우고** 붙여야 합니다 |
@@ -216,6 +218,7 @@ gamemaker 의 `core/pixelart.py`(Canvas, 색상 이동 램프, 외곽선)와 `co
 | `tests/smoke.mjs` | `file://` 브라우저 검사 |
 | `tests/shared.mjs` | 공유 서버를 띄운 브라우저 검사(사용자 셋, 권한·동시 편집·오프라인·그림 파일) |
 | `server/` | 공유 서버(Python): `service.py` 권한·저장 규칙, `db.py` SQLite/PostgreSQL, `http.py` API, `auth.py` 프록시 헤더, `directory.py` 조직도 |
+| `docs/PORTING_FOR_AI.md` | AI 에이전트용 포팅 가이드(불변 조건·작업 순서·검증 절차) |
 | `src/server.ts`, `src/sharedSession.ts`, `src/SharedUI.tsx` | 편집기 쪽 공유: API·연결 확인·동기화 설정, 게시물 동기화, 목록·권한 대화 상자 |
 | `vendor/excalidraw/` | 복사한 Excalidraw 소스(MIT) |
 
