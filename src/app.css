@@ -41,3 +41,21 @@
 [data-testid="toolbar-embeddable"] {
   display: none !important; /* 원본의 .dropdown-menu-item 규칙(display: flex)이 더 구체적이다 */
 }
+
+/* ── 손글씨 글꼴 대체 ─────────────────────────────────────────────────────
+   환영 화면의 안내 글씨 등은 원본에서 Excalifont(내장 손글씨)로 쓰인다. 이 빌드에는 글꼴 파일이 없으므로
+   운영체제의 손글씨 글꼴로 돌린다. 캔버스 글자에 쓰는 목록(build/patches.mjs 의 common/src/utils.ts 패치)과 같다:
+   Windows → Segoe Print, macOS·iOS → Bradley Hand / Chalkboard SE, 그 밖 → 브라우저의 cursive.
+   한글처럼 그 글꼴에 없는 글자는 글자 단위로 다음 후보(UI 글꼴)로 넘어간다. */
+.excalidraw .welcome-screen-decor.excalifont,
+.excalidraw .excalifont {
+  font-family: "Segoe Print", "Bradley Hand", "Chalkboard SE", "Comic Sans MS",
+    cursive, var(--ui-font);
+}
+
+/* 한국어 안내문이 "선택하/고"처럼 음절 중간에서 끊기지 않도록 어절(띄어쓰기) 단위로 줄바꿈.
+   keep-all 은 CJK 문자 사이의 임의 줄바꿈을 막고, 영문 단어 규칙은 그대로 둔다. */
+.excalidraw .welcome-screen-center,
+.excalidraw .welcome-screen-decor {
+  word-break: keep-all;
+}

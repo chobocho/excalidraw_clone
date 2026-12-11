@@ -38,12 +38,19 @@
 `index.html` 을 다른 폴더로 옮기거나 다른 브라우저로 열면 전에 그린 그림이 보이지 않습니다.
 오래 둘 그림은 메뉴의 **다른 이름으로 저장** 으로 `.excalidraw` 파일로 내려받아 두세요.
 
+- 그림은 바뀐 것이 있을 때만 저장합니다(요소 버전 해시와 appState 비교). 마우스를 움직이기만 해서는 쓰지 않습니다.
+- **같은 파일을 탭 두 개로 열어도 그림이 지워지지 않습니다.** 탭이 앞으로 오거나 저장하기 직전에
+  다른 탭이 쓴 흔적(stamp)을 확인하고, 이 탭에 저장 안 된 변경이 있으면 원본의 `reconcileElements` 로
+  요소 단위 병합(버전이 높은 쪽 우선)을, 없으면 저장된 그림을 그대로 불러옵니다.
+- IndexedDB 쓰기가 실패하면(용량 초과 등) 저장된 것으로 치지 않고 다음에 다시 씁니다.
+
 ## 빌드 (폐쇄망)
 
 ```bash
 ./build.sh           # → release/index.html (압축)
 ./build.sh --dev     # → release/index.dev.html (압축 안 함, 디버깅용)
 ./build.sh --test    # 빌드한 뒤 release/index.html 을 file:// 로 열어 그려 보는 검사
+./build.sh --check   # 새로 빌드한 결과가 커밋된 release/index.html 과 같은지 확인(다르면 종료 코드 1)
 ```
 
 **필요한 것은 Node.js 22 이상뿐이고, 빌드 중 네트워크에 접속하지 않습니다.** 저장소를 통째로 폐쇄망에 들이면 됩니다.
@@ -66,6 +73,9 @@ npm install <패키지>           # package.json, package-lock.json 갱신
 npm run vendor:npm             # 잠금 파일에 맞춰 vendor/npm/*.tgz 를 받고, 빠진 것은 지움
 ```
 
+`vendor:npm` 은 `npm pack` 으로 받으므로 npm 에 설정한 프록시·사설 레지스트리를 그대로 따릅니다.
+받은 파일은 잠금 파일의 무결성 해시(SRI)로 검증합니다.
+
 네이티브 esbuild 를 보관할 플랫폼은 `tools/npm_offline.mjs` 의 `NATIVE` 목록에서 정합니다.
 
 ### 빌드가 하는 일
@@ -80,6 +90,8 @@ assets/*.png ─┘   └ build/patches.mjs 의 stub·패치 적용
 
 - 출력 형식을 IIFE 로 하고 코드 분할을 끕니다. `import()` 는 번들 안의 함수 호출이 됩니다.
 - 그림은 data URL 로 넣고, CSS 에 바깥을 가리키는 `url()` 이 남으면 빌드가 실패합니다.
+- 인라인 `<script>` 안의 `</script`, `<!--` 는 `\x3C` 로 바꿉니다. HTML 파서가 스크립트를 중간에
+  끊어 빈 화면이 되는 것을 막기 위해서이며, 남아 있으면 빌드가 실패합니다.
 - 워커를 쓰던 미니맵은 원본의 대체 경로(메인 스레드)로 돕니다.
 
 의존성을 실행 파일 하나에 모두 넣는다는 점에서 C/C++ 의 정적 링크(`-static`), Go 의 단일 바이너리,
@@ -91,7 +103,7 @@ Python 의 zipapp, Java 의 fat JAR 과 같은 생각입니다. 브라우저에�
 
 - `STUBS` — 모듈 전체를 `src/stubs/` 의 파일로 바꿉니다(글꼴 파일 목록, 글꼴 서브셋, AI·Mermaid 대화 상자).
 - `PATCHES` — 파일 안의 문자열 하나를 바꿉니다. 찾는 문자열이 없으면 빌드가 실패하므로,
-  원본을 새로 복사했을 때 패치가 조용히 빠지지 않습니다.
+  원본을 새로 복사했을 때 패치가 조용히 빠지지 않습니다. 두 번 이상 나와도 실패합니다.
 
 원본을 올리는 순서는 `vendor/excalidraw/UPSTREAM.md` 에 있습니다.
 
@@ -117,7 +129,8 @@ gamemaker 의 `core/pixelart.py`(Canvas, 색상 이동 램프, 외곽선)와 `co
 | `build.mjs`, `build/patches.mjs` | 묶는 스크립트, 원본과 달라지는 점 |
 | `tools/npm_offline.mjs`, `vendor/npm/` | npm 패키지 보관함과 그것을 받고 푸는 스크립트 |
 | `src/main.tsx` | 편집기를 감싸는 앱: 자동 저장, 언어 전환, 메뉴, 환영 화면 |
-| `src/storage.ts` | localStorage·IndexedDB 래퍼 |
+| `src/storage.ts` | localStorage·IndexedDB 래퍼, 탭 사이 stamp |
+| `src/persistence.ts` | 그림·파일·라이브러리 저장(변경 감지, 실패 처리) |
 | `src/stickers.ts`, `src/libraryFiles.ts` | 기본 스티커 라이브러리 |
 | `src/stubs/` | 원본 모듈을 대신하는 파일 |
 | `assets/`, `tools/make_assets.py` | 도트 그림과 그리는 스크립트 |

@@ -27,7 +27,7 @@ if not os.path.isdir(os.path.join(GM, "gamemaker", "core")):
 sys.path.insert(0, GM)
 
 from gamemaker.core import png  # noqa: E402
-from gamemaker.core.pixelart import Canvas, image_from_rows, ramp, rgb, rows_of, _scale_rows  # noqa: E402
+from gamemaker.core.pixelart import Canvas, image_from_rows, ramp, resize_rows, rgb, rows_of  # noqa: E402
 
 G = 32  # 논리 격자 한 변
 
@@ -264,8 +264,8 @@ STICKERS = [
 
 
 def save(canvas, path, scale):
-    """정수 배율 최근접 확대로 PNG 저장. gamemaker 의 PNG 인코더(표준 라이브러리 zlib)만 쓴다."""
-    img = image_from_rows(_scale_rows(rows_of(canvas), scale))
+    """정수 배율 최근접 확대로 PNG 저장. gamemaker 의 공개 함수(resize_rows, png.encode)만 쓴다."""
+    img = image_from_rows(resize_rows(rows_of(canvas), canvas.w, canvas.w * scale))
     with open(path, "wb") as f:
         f.write(png.encode(img))
 
@@ -276,17 +276,19 @@ def main():
     icon = make_icon()
     save(icon, os.path.join(out, "icon-32.png"), 1)
     save(icon, os.path.join(out, "logo.png"), 4)
-    index = []
+    index, canvases = [], []
     for name, fn, ko, en in STICKERS:
         c = Canvas(G, G)
         fn(c)
-        save(finish(c), os.path.join(out, "stickers", f"{name}.png"), 4)
+        finish(c)
+        canvases.append(c)
+        save(c, os.path.join(out, "stickers", f"{name}.png"), 4)
         index.append({"name": name, "ko": ko, "en": en})
     with open(os.path.join(out, "stickers", "index.json"), "w", encoding="utf-8") as f:
         json.dump(index, f, ensure_ascii=False, indent=2)
         f.write("\n")
     # 한눈에 검토할 시트(저장소에는 넣지 않는다): 아이콘 + 스티커를 6열로
-    cells = [icon] + [c for c in _all_canvases()]
+    cells = [icon] + canvases
     cols = 6
     rows_n = (len(cells) + cols - 1) // cols
     sheet = Canvas(cols * (G + 2), rows_n * (G + 2))
@@ -294,15 +296,11 @@ def main():
     for i, cell in enumerate(cells):
         sheet.blit(cell, (i % cols) * (G + 2) + 1, (i // cols) * (G + 2) + 1)
     os.makedirs(os.path.join(ROOT, "tools", ".cache"), exist_ok=True)
-    save(sheet, os.path.join(ROOT, "tools", ".cache", "sheet.png"), 6)
+    # 시트는 정사각이 아니므로 확대를 직접 한다(resize_rows 는 한 변 기준이라 가로세로 비율이 같아야 한다)
+    big = [[p for p in row for _ in range(6)] for row in rows_of(sheet) for _ in range(6)]
+    with open(os.path.join(ROOT, "tools", ".cache", "sheet.png"), "wb") as f:
+        f.write(png.encode(image_from_rows(big)))
     print(f"그림 {len(index) + 2}장을 {out} 에 만들었습니다.")
-
-
-def _all_canvases():
-    for _, fn, _, _ in STICKERS:
-        c = Canvas(G, G)
-        fn(c)
-        yield finish(c)
 
 
 if __name__ == "__main__":
