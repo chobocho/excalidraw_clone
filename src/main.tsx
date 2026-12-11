@@ -686,6 +686,7 @@ const App = () => {
         theme={theme}
         sceneId={shared.id}
         title={shared.title}
+        selfId={meRef.current?.id ?? ""}
         onClose={() => setDialog(null)}
         onSaved={() => {
           setDialog(null);
