@@ -17,6 +17,7 @@ import {
   Excalidraw,
   MainMenu,
   WelcomeScreen,
+  newElementWith,
   reconcileElements,
   restoreElements,
 } from "@excalidraw/excalidraw";
@@ -34,6 +35,8 @@ import type { ExcalidrawElement } from "@excalidraw/element/types";
 import logo from "../assets/logo.png";
 
 import { setLibraryFileSource } from "./libraryFiles";
+import { ImageGuard, MAX_IMAGE_BYTES } from "./limits";
+import type { Rejection } from "./limits";
 import {
   createFileSync,
   createSceneWriter,
@@ -46,9 +49,9 @@ import { api as serverApi, OfflineError, probe, readSyncSetting, serverPossible,
 import type { Level, Me, SyncSetting } from "./server";
 import { AclDialog, ScenesDialog, SyncBadge } from "./SharedUI";
 import { SharedSession } from "./sharedSession";
-import type { SyncStatus } from "./sharedSession";
+import type { SyncProblem, SyncStatus } from "./sharedSession";
 import { local, stamp } from "./storage";
-import { stickerFiles, stickerLibrary } from "./stickers";
+import { isStickerFileId, stickerFiles, stickerLibrary } from "./stickers";
 
 import "./app.css";
 
@@ -92,6 +95,11 @@ const TEXT = {
     published: "게시물로 올렸습니다. 로컬 그림은 그대로 남아 있습니다.",
     publishFailed: "올리지 못했습니다. 서버 연결을 확인하세요.",
     shareSaved: "공유 설정을 저장했습니다.",
+    imageTooLarge: "그림은 한 장에 4MB까지 넣을 수 있습니다. 그림을 넣지 않았습니다.",
+    sceneTooLarge: "캔버스 전체는 20MB까지입니다. 그림을 넣지 않았습니다.",
+    uploadFileTooLarge: "그림 파일이 4MB를 넘어 서버에 올리지 못했습니다.",
+    uploadSceneTooLarge: "캔버스 전체가 20MB를 넘어 서버에 올리지 못했습니다. 그림이나 도형을 줄여 주세요.",
+    uploadFailed: "그림 파일을 서버에 올리지 못했습니다. 잠시 뒤 다시 올립니다.",
   },
   en: {
     heading: "Runs from this single file, no server. Drawings are saved in this browser.",
@@ -115,6 +123,11 @@ const TEXT = {
     published: "Published. Your local drawing is kept as it was.",
     publishFailed: "Could not publish. Check the server connection.",
     shareSaved: "Sharing saved.",
+    imageTooLarge: "Each image can be at most 4 MB. The image was not added.",
+    sceneTooLarge: "The canvas is limited to 20 MB in total. The image was not added.",
+    uploadFileTooLarge: "Could not upload: the image is larger than 4 MB.",
+    uploadSceneTooLarge: "Could not upload: the canvas is larger than 20 MB. Remove some images or shapes.",
+    uploadFailed: "Could not upload the image. Will retry shortly.",
   },
 } as const;
 
@@ -128,6 +141,11 @@ const SAVE_INTERVAL = 400;
 // 저장 계층은 탭마다 하나다. React 컴포넌트 밖에 두어 StrictMode 의 이중 마운트에도 하나로 남는다.
 const sceneWriter = createSceneWriter();
 const fileSync = createFileSync();
+// 크기 한도(그림 1장 4MB, 캔버스 전체 20MB. limits.ts). 로컬 그림과 공유 게시물에 똑같이 적용한다.
+// 불러오거나 서버에서 받은 그림은 acceptAll 로 "이미 있던 것" 이 되어, 한도를 넘어도 지우지 않는다
+const imageGuard = new ImageGuard(isStickerFileId);
+/** Excalidraw 자체의 넣을 때 검사(줄인 뒤 크기)도 같은 한도로 맞춘다. 객체를 한 번만 만들어 prop 이 바뀌지 않게 */
+const IMAGE_OPTIONS = { maxFileSizeBytes: MAX_IMAGE_BYTES };
 
 /** 저장해 둔 장면·그림·라이브러리를 읽어 편집기의 초기 데이터로 만든다. */
 const loadInitialData = async (
@@ -147,6 +165,7 @@ const loadInitialData = async (
   // 첫 저장이 돌면 라이브러리에만 있는 그림을 "안 쓰임"으로 보고 지울 수 있다.
   fileSync.setLibrary(libraryItems);
   sceneWriter.markSaved(scene.elements);
+  imageGuard.acceptAll(scene.elements);
   stamp.markSeen();
   return { elements: scene.elements, appState: scene.appState, files, libraryItems };
 };
@@ -233,6 +252,7 @@ const App = () => {
       ? reconcileElements(current, stored as RemoteExcalidrawElement[], editor.getAppState())
       : stored;
     sceneWriter.markSaved(stored); // 저장소에 있는 것은 stored 다. 합쳤다면 다르므로 아래에서 다시 쓴다
+    imageGuard.acceptAll(stored); // 다른 탭이 넣은 그림은 그 탭이 이미 검사했다
     editor.updateScene({
       elements,
       captureUpdate: CaptureUpdateAction.NEVER, // 되돌리기 기록에 넣지 않는다(이 탭이 한 일이 아니다)
@@ -298,11 +318,40 @@ const App = () => {
     }
   }, [onTimer]);
 
+  /** 한도를 넘는 새 그림을 지우고 까닭을 알린다 */
+  const rejectImages = useCallback((rejected: Rejection[]) => {
+    const ids = new Set(rejected.map((r) => r.fileId));
+    const message = rejected.some((r) => r.reason === "image") ? textRef.current.imageTooLarge : textRef.current.sceneTooLarge;
+    // onChange 안에서 바로 장면을 바꾸지 않는다(편집기가 그리는 중일 수 있다). 다음 차례에 지운다
+    window.setTimeout(() => {
+      const editor = apiRef.current;
+      if (!editor) {
+        return;
+      }
+      editor.updateScene({
+        elements: editor
+          .getSceneElementsIncludingDeleted()
+          .map((el) =>
+            el.type === "image" && !el.isDeleted && el.fileId && ids.has(el.fileId) ? newElementWith(el, { isDeleted: true }) : el,
+          ),
+        captureUpdate: CaptureUpdateAction.NEVER,
+      });
+      editor.setToast({ message, duration: 6000 });
+    }, 0);
+  }, []);
+
   const onChange = useCallback(
     (elements: readonly ExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
       if (appState.theme !== themeRef.current) {
         themeRef.current = appState.theme; // 대화 상자 색을 편집기 테마에 맞춘다
         setTheme(appState.theme);
+      }
+      // 크기 한도를 넘는 새 그림은 넣지 않는다(지운다). 넣는 길(도구·붙여넣기·끌어 놓기·파일 열기·라이브러리)이
+      // 여럿이라, 넣는 곳마다 막지 않고 결과(장면)를 보고 막는다. 새 그림이 없으면 도형을 한 번 훑고 끝난다
+      const rejected = imageGuard.check(elements, files);
+      if (rejected.length) {
+        rejectImages(rejected);
+        return; // 지운 뒤의 onChange 가 저장·동기화한다
       }
       if (modeRef.current === "shared") {
         sessionRef.current?.onChange(elements); // 세션이 열리는 중(null)이면 버린다: 로컬 그림이 아니다
@@ -311,7 +360,7 @@ const App = () => {
       latest.current = { elements, appState, files };
       schedule();
     },
-    [schedule],
+    [schedule, rejectImages],
   );
 
   const onLibraryChange = useCallback(
@@ -386,6 +435,7 @@ const App = () => {
     }
     const elements = restoreElements(readScene().elements, null);
     sceneWriter.markSaved(elements); // 저장소에서 읽은 그대로이므로 다시 쓰지 않는다
+    imageGuard.acceptAll(elements);
     stamp.markSeen();
     editor.updateScene({ elements, captureUpdate: CaptureUpdateAction.NEVER });
     editor.history.clear(); // 공유 게시물의 되돌리기 기록을 로컬 그림에 남기지 않는다
@@ -400,6 +450,11 @@ const App = () => {
       onLost: () => {
         toast(textRef.current.lost, 6000);
         void showLocal();
+      },
+      onRemoteElements: (elements: readonly ExcalidrawElement[]) => imageGuard.acceptAll(elements),
+      onProblem: (p: SyncProblem) => {
+        const t = textRef.current;
+        toast(p === "file-too-large" ? t.uploadFileTooLarge : p === "scene-too-large" ? t.uploadSceneTooLarge : t.uploadFailed, 6000);
       },
     }),
     [toast, showLocal],
@@ -580,6 +635,7 @@ const App = () => {
       isCollaborating={false}
       validateEmbeddable={false} // 모든 웹 임베드(유튜브 등)를 거부한다. 인터넷이 필요하다
       UIOptions={{ tools: { image: true } }}
+      imageOptions={IMAGE_OPTIONS}
       viewModeEnabled={shared?.level === "read"}
       renderTopRightUI={() =>
         online ? (

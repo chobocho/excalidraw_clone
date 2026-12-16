@@ -43,6 +43,7 @@ node build.mjs "${args[@]+"${args[@]}"}"
 
 # 3. (선택) 검사
 if [ "$run_test" -eq 1 ]; then
+  node --test tests/limits.test.mjs
   node tests/smoke.mjs
   if command -v python3 >/dev/null 2>&1; then
     echo

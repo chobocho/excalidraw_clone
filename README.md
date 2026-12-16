@@ -50,6 +50,9 @@
   (원본 excalidraw-app 의 `LocalData.isSavePaused` 와 같은 규칙). 숨는 순간의 마지막 저장은 합니다.
 - 캔버스·라이브러리 어디에도 안 쓰이게 된 그림 파일은 바로 지우지 않고, **하루 동안 아무 탭도 쓰지 않았을 때** 지웁니다
   (원본의 `clearObsoleteFiles` 와 같은 유예). 마지막으로 쓰인 시각은 localStorage 의 작은 표에 둡니다.
+- **크기 한도**: 그림 1장 4MB(편집기가 1440px 로 줄인 뒤의 크기), 캔버스 전체 20MB(지우지 않은 도형의 JSON + 그 도형들의 그림.
+  지운 도형의 그림과 기본 스티커는 세지 않음). 넘게 하는 그림은 넣지 않고 알립니다. 공유 게시물에서는 서버도 같은 규칙으로
+  막습니다(`413`). 이미 있던 그림(불러온 것, 서버에서 받은 것)은 한도를 넘어도 지우지 않습니다(`src/limits.ts`).
 
 ## 빌드 (폐쇄망)
 
@@ -160,6 +163,9 @@ gunicorn -w 4 'excalidraw_server.wsgi:application'                              
 - 두 사람이 동시에 고치면 서버가 `409` 와 지금 내용을 돌려주고, 편집기가 원본의 `reconcileElements` 로
   **도형 단위로 합쳐** 다시 올립니다. 지운 도형도 "지움" 표시로 남겨 되살아나지 않습니다.
 - 서버에 닿지 않으면 배지가 **오프라인** 으로 바뀌고, 고친 것은 브라우저에 남았다가 연결되면 올라갑니다.
+- 그림 파일 하나를 못 올려도(크기 한도, 사내 프록시의 본문 크기 제한 등) 다른 도형의 동기화는 멈추지 않습니다.
+  못 올린 그림은 알리고 나중에 다시 올립니다. 큰 그림은 느린 망(초당 32KB)에서도 끝까지 기다립니다.
+  사내 프록시(nginx 등)의 본문 크기 제한은 **25MB 이상**으로 두세요(nginx 기본값 1MB 로는 큰 그림이 거절됩니다).
 - 공유 게시물을 보는 동안 **로컬 그림은 그대로** 있습니다. 메뉴의 "로컬 그림으로 돌아가기" 로 돌아옵니다.
 
 ### 포팅할 때 채울 것
@@ -184,6 +190,7 @@ AI 코딩 에이전트에게 포팅을 맡길 때는 [`docs/PORTING_FOR_AI.md`](
 
 ```bash
 cd server && python3 -m unittest discover -s tests                     # SQLite(메모리·파일), 1초 이내
+node --test tests/limits.test.mjs                                      # 크기 한도 계산(브라우저 없이)
 EXCALIDRAW_TEST_PG=postgresql://user@host/testdb python3 -m unittest discover -s tests   # PostgreSQL 도
 node tests/shared.mjs                                                  # 서버를 띄우고 사용자 셋이 브라우저로 써 보기
 ```

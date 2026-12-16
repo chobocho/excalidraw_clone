@@ -404,6 +404,83 @@ section("안 쓰이는 그림 파일의 유예");
 }
 
 // ════════════════════════════════════════════════════════════════════════
+section("그림 크기 한도(그림 1장 4MB, 캔버스 전체 20MB)");
+{
+  const c = await newContext();
+  const p = await openPage(c);
+  /** 무작위 점 PNG 를 붙여 넣는다(폭 1000px 이하라 Excalidraw 가 줄이지 않는다). 실제 크기를 돌려준다 */
+  const pasteNoise = (bytes) =>
+    p.evaluate(async (bytes) => {
+      const w = 1000;
+      const make = (h) => {
+        const cv = document.createElement("canvas");
+        cv.width = w;
+        cv.height = h;
+        const img = new ImageData(w, h);
+        for (let i = 0; i < img.data.length; i += 65536) {
+          crypto.getRandomValues(img.data.subarray(i, i + 65536));
+        }
+        cv.getContext("2d").putImageData(img, 0, 0);
+        return new Promise((r) => cv.toBlob(r, "image/png"));
+      };
+      let h = Math.max(1, Math.round(bytes / (w * 4)));
+      let blob = await make(h);
+      h = Math.max(1, Math.round((h * bytes) / blob.size));
+      blob = await make(h);
+      const dt = new DataTransfer();
+      dt.items.add(new File([blob], "noise.png", { type: "image/png" }));
+      document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true }));
+      return blob.size;
+    }, bytes);
+  const liveImages = () =>
+    p.evaluate(
+      () =>
+        (JSON.parse(localStorage.getItem("excalidraw-clone:scene") ?? "{}").elements ?? []).filter(
+          (e) => e.type === "image" && !e.isDeleted,
+        ).length,
+    );
+  const toastText = () => p.locator(".Toast").innerText().catch(() => "");
+  const settle = async (n) => {
+    for (let i = 0; i < 60 && (await liveImages()) !== n; i++) {
+      await p.waitForTimeout(100);
+    }
+    await p.waitForTimeout(800); // 넣은 뒤 거절(지우기)까지 기다린다
+    return liveImages();
+  };
+  const MB = 1024 * 1024;
+
+  // 3.4~3.95MB 짜리 다섯 장은 들어가고(20MB 이하), 여섯째는 넘는다
+  const sizes = [];
+  for (let i = 1; i <= 5; i++) {
+    await p.mouse.move(150 + i * 120, 300);
+    sizes.push(await pasteNoise(3.7 * MB));
+    await settle(i);
+  }
+  check("시험용 그림 크기가 맞다(3.4~3.95MB)", sizes.every((s) => s >= 3.4 * MB && s <= 3.95 * MB), sizes.join(","));
+  check("다섯 장(20MB 이하)은 들어간다", (await liveImages()) === 5, String(await liveImages()));
+  await p.mouse.move(700, 500);
+  await pasteNoise(3.7 * MB);
+  // 알림은 6초 뒤 사라지므로, 넣지 않았는지 기다리기 전에 먼저 본다
+  let told = "";
+  for (let i = 0; i < 50 && !/20MB/.test(told); i++) {
+    await p.waitForTimeout(100);
+    told = await toastText();
+  }
+  check("캔버스 한도를 알린다", /20MB/.test(told), told);
+  check("20MB 를 넘게 하는 그림은 넣지 않는다", (await settle(6)) === 5, String(await liveImages()));
+
+  // 한 장을 지우면(지운 도형의 그림은 세지 않는다) 다시 넣을 수 있다
+  await p.keyboard.press("Escape");
+  await p.mouse.click(150 + 120, 300);
+  await p.keyboard.press("Delete");
+  await settle(4);
+  await p.mouse.move(700, 500);
+  await pasteNoise(3.7 * MB);
+  check("지운 그림은 세지 않아 다시 넣을 수 있다", (await settle(5)) === 5, String(await liveImages()));
+  await c.close();
+}
+
+// ════════════════════════════════════════════════════════════════════════
 section("전체");
 check("콘솔 오류가 없다", errors.length === 0, errors.slice(0, 5).join(" | "));
 check("밖으로 나가는 요청이 없다", requests.length === 0, requests.slice(0, 5).join(" | "));
