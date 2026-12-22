@@ -158,6 +158,39 @@ const patchPlugin = {
       }
       return { contents: src, loader: args.path.endsWith("x") ? "tsx" : "ts" };
     });
+    // (d) 번역 보충: 원본 ko-KR.json 은 en.json 보다 늦게 따라와 빈 글이 있다(빠지면 영어가 나온다).
+    //     src/locales/ko-KR.extra.json 을 덮어 채우고, 그래도 빠진 열쇠가 있으면 알린다(원본을 새로 복사했을 때).
+    const KO = norm(path.join(PKGS, "excalidraw/locales/ko-KR.json"));
+    const EN = path.join(PKGS, "excalidraw/locales/en.json");
+    const KO_EXTRA = path.join(ROOT, "src/locales/ko-KR.extra.json");
+    b.onLoad({ filter: /[\\/]ko-KR\.json$/ }, (args) => {
+      if (norm(args.path) !== KO) {
+        return null;
+      }
+      const merge = (base, add) => {
+        for (const [k, v] of Object.entries(add)) {
+          base[k] = v && typeof v === "object" ? merge(base[k] ?? {}, v) : v;
+        }
+        return base;
+      };
+      const ko = merge(JSON.parse(fs.readFileSync(args.path, "utf8")), JSON.parse(fs.readFileSync(KO_EXTRA, "utf8")));
+      const missing = [];
+      const walk = (en, tr, at) => {
+        for (const [k, v] of Object.entries(en)) {
+          const key = at ? `${at}.${k}` : k;
+          if (v && typeof v === "object") {
+            walk(v, tr?.[k], key);
+          } else if (tr?.[k] === undefined) {
+            missing.push(key);
+          }
+        }
+      };
+      walk(JSON.parse(fs.readFileSync(EN, "utf8")), ko, "");
+      if (missing.length) {
+        console.warn(`⚠ 한국어 번역이 빠진 글 ${missing.length}개(src/locales/ko-KR.extra.json 에 더하세요): ${missing.join(", ")}`);
+      }
+      return { contents: JSON.stringify(ko), loader: "json" };
+    });
     b.onEnd(() => {
       // 한 번도 쓰이지 않은 패치·stub 은 원본 구조가 바뀌었다는 뜻이므로 알린다
       for (const p of PATCHES) {

@@ -35,6 +35,26 @@ export const STUBS = {
 
 /** 파일 안의 문자열 하나를 바꾼다. find 가 없으면 빌드가 실패한다. */
 export const PATCHES = [
+  // 도움말 맨 위의 바깥 링크(설명서·블로그·GitHub·YouTube)는 폐쇄망에서 열리지 않으므로 그리지 않는다.
+  // CSS 로 감추면 안 된다: Dialog 가 "두 번째로 초점 받을 수 있는 요소"(=첫 링크)에 초점을 주는데,
+  // 감춘 요소는 초점을 못 받아 초점이 대화 상자 밖에 남고 Escape 로 닫히지 않는다. 아예 빼면 닫기 단추가 초점을 받는다.
+  {
+    file: "excalidraw/components/HelpDialog.tsx",
+    why: "도움말의 바깥 링크를 그리지 않는다(폐쇄망)",
+    find: "        <Header />\n",
+    replace: "",
+  },
+  // 위처럼 링크를 빼면 도움말 대화 상자에는 초점 받을 요소가 하나도 없다(닫기 단추는 전체 화면일 때만 있다).
+  // 그러면 초점이 편집기에 남아 Escape 가 대화 상자(Modal 의 onKeyDown)에 닿지 않는다.
+  // 초점 받을 요소가 없으면 Modal__content(tabindex=0)에 초점을 준다. 다른 대화 상자는 동작이 그대로다.
+  {
+    file: "excalidraw/components/Dialog.tsx",
+    why: "초점 받을 요소가 없는 대화 상자도 Escape 로 닫히게",
+    find: "        (focusableElements[1] || focusableElements[0]).focus();\n      }\n",
+    replace:
+      "        (focusableElements[1] || focusableElements[0]).focus();\n      } else if (props.autofocus !== false) {\n" +
+      '        islandNode.closest<HTMLElement>(".Modal__content")?.focus();\n      }\n',
+  },
   // 편집기는 unload 이벤트에서 onBlur() 를 부른다. 최신 Chromium 은 http(s) 페이지에서 unload 를 기본으로 막고
   // 콘솔에 "Permissions policy violation: unload is not allowed" 를 남긴다(서버에서 열 때만. file:// 은 아님).
   // 권장 대체인 pagehide 로 바꾼다. 페이지를 떠날 때 불린다는 뜻은 같다(뒤로 가기 캐시와도 어울린다).

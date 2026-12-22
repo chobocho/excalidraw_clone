@@ -228,6 +228,9 @@ await page.locator(".main-menu-trigger").click();
 await page.locator("[data-testid='image-export-button']").click();
 await page.waitForSelector(".ImageExportModal", { timeout: 5000 });
 await shot(page, "5-export");
+// 원본 한국어 번역에 빠진 글을 src/locales/ko-KR.extra.json 으로 채웠는지(빠지면 "your display" 가 나온다)
+const exportText = await page.locator(".ImageExportModal").innerText();
+check("내보내기 창에 영어가 섞이지 않는다", /지금 화면/.test(exportText) && !/your display/.test(exportText));
 const [download] = await Promise.all([
   page.waitForEvent("download", { timeout: 10000 }),
   page.getByRole("button", { name: "SVG" }).click(),
@@ -238,6 +241,13 @@ check("SVG 로 내보낸다", svg.includes("<svg"), `${svg.length} 바이트`);
 check("SVG 의 원본 표시 주석이 그대로다(스크립트 이스케이프 확인)", svg.includes("<!-- svg-source:excalidraw -->"));
 check("SVG 에 글꼴 파일을 넣지 않는다", !svg.includes("@font-face"));
 await page.keyboard.press("Escape");
+await page.keyboard.press("?");
+await page.waitForSelector(".HelpDialog", { timeout: 5000 });
+check("도움말에 바깥 링크(블로그·GitHub 등)가 없다", (await page.locator(".HelpDialog__header").count()) === 0);
+check("도움말의 단축키 표는 보인다", await page.locator(".HelpDialog__islands-container").isVisible());
+await page.keyboard.press("Escape");
+await page.locator(".HelpDialog").waitFor({ state: "detached", timeout: 3000 }).catch(() => {});
+check("도움말이 Escape 로 닫힌다", (await page.locator(".HelpDialog").count()) === 0);
 
 // ════════════════════════════════════════════════════════════════════════
 section("언어와 테마");

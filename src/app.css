@@ -292,3 +292,24 @@
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
+
+/* 게시물 표: 머리글·만든 사람·시각은 한 줄로(제목 칸만 줄바꿈) */
+.clone-table th,
+.clone-col-owner,
+.clone-col-time {
+  white-space: nowrap;
+}
+/* 휴대폰: 좁은 표에서는 "만든 사람" 을 빼 제목 칸을 넓힌다 */
+@media (max-width: 480px) {
+  .clone-col-owner {
+    display: none;
+  }
+}
+/* 휴대폰: 위 막대는 [메뉴][배지][사이드바] 한 줄이다. 배지가 320px 이면 사이드바 단추가 화면 밖으로 밀린다.
+   양옆 단추(각 2.25rem)와 여백을 뺀 만큼만 쓰게 한다 */
+.excalidraw--mobile .clone-badge {
+  max-width: calc(100vw - 7.5rem);
+  min-width: 0;
+}
+
+/* 도움말의 바깥 링크는 build/patches.mjs 에서 뺀다(CSS 로 감추면 Escape 로 안 닫힘) */

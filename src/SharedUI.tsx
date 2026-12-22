@@ -109,8 +109,9 @@ const Modal = ({
   );
 };
 
+// 24시간제로 짧게: "12. 11. 14:44" / "12/11, 14:44". 오전·오후를 빼야 좁은 화면에서도 한 줄에 든다
 const fmtTime = (ms: number, lang: UiLang) =>
-  new Date(ms).toLocaleString(lang, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  new Date(ms).toLocaleString(lang, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 // ── 상태 배지(오른쪽 위) ────────────────────────────────────────────────
 export const SyncBadge = ({
@@ -225,8 +226,8 @@ export const ScenesDialog = ({
           <thead>
             <tr>
               <th>{t.titlePlaceholder}</th>
-              <th>{t.owner}</th>
-              <th>{t.updated}</th>
+              <th className="clone-col-owner">{t.owner}</th>
+              <th className="clone-col-time">{t.updated}</th>
               <th />
             </tr>
           </thead>
@@ -237,8 +238,8 @@ export const ScenesDialog = ({
                   <span className="clone-title">{s.title}</span>{" "}
                   <span className={`clone-level clone-level--${s.level}`}>{t.level[s.level]}</span>
                 </td>
-                <td>{s.owner_id}</td>
-                <td>{fmtTime(s.updated_at, lang)}</td>
+                <td className="clone-col-owner">{s.owner_id}</td>
+                <td className="clone-col-time">{fmtTime(s.updated_at, lang)}</td>
                 <td className="clone-actions">
                   {s.id === currentId ? (
                     <span className="clone-hint">{t.current}</span>
@@ -270,6 +271,7 @@ export const AclDialog = ({
   theme,
   sceneId,
   title,
+  selfId,
   onClose,
   onSaved,
 }: {
@@ -277,6 +279,8 @@ export const AclDialog = ({
   theme: "light" | "dark";
   sceneId: string;
   title: string;
+  /** 소유자(지금 사용자) id. 자기 자신은 이미 소유자라 찾기 결과에서 뺀다(서버도 무시한다) */
+  selfId: string;
   onClose: () => void;
   onSaved: () => void;
 }) => {
@@ -302,12 +306,12 @@ export const AclDialog = ({
     const my = ++seq.current;
     const timer = window.setTimeout(() => {
       api.searchDirectory(query).then(
-        (r) => my === seq.current && setHits(r),
+        (r) => my === seq.current && setHits(r.filter((h) => !(h.kind === "user" && h.id === selfId))),
         () => my === seq.current && setHits([]),
       );
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [q]);
+  }, [q, selfId]);
 
   const have = useMemo(() => new Set((entries ?? []).map(keyOf)), [entries]);
 
