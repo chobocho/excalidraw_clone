@@ -15,6 +15,7 @@ API (모두 JSON, 로그인 필요. /api/health 만 예외)
   PUT    /api/scenes/{id}/acl                [{kind, principal, perm}] 소유자
   GET    /api/scenes/{id}/files/{fileId}     그림 본문(읽기 권한)
   PUT    /api/scenes/{id}/files/{fileId}     그림 본문, Content-Type 은 image/*(쓰기 권한)
+  크기 한도를 넘으면 413 {error: file_too_large | scene_too_large, limit}: 그림 1장 4MB, 캔버스 전체 20MB(service.py)
   GET    /api/directory?q=                   조직도 찾기
   GET    / , /index.html                     편집기(release/index.html)
 
@@ -31,7 +32,7 @@ from typing import Any, Callable, Iterable
 from urllib.parse import parse_qs
 
 from .auth import ProxyHeaderAuth
-from .service import BadRequest, Conflict, Forbidden, Identity, NotFound, Service, ServiceError
+from .service import BadRequest, Conflict, Forbidden, Identity, NotFound, Service, ServiceError, TooLarge
 
 STATUS = {
     200: "200 OK",
@@ -128,6 +129,9 @@ class App:
             status, headers, body = _json(e.status, {"error": e.code, "message": str(e)}, e.headers)
         except Conflict as e:
             status, headers, body = _json(409, {"error": e.code, "current": e.current})
+        except TooLarge as e:
+            # 까닭(file_too_large | scene_too_large)과 한도를 실어, 클라이언트가 맞는 안내를 띄우게 한다
+            status, headers, body = _json(413, {"error": e.code, "message": str(e), "limit": e.limit})
         except ServiceError as e:
             code = {NotFound: 404, Forbidden: 403, BadRequest: 400}.get(type(e), 500)
             status, headers, body = _json(code, {"error": e.code, "message": str(e)})

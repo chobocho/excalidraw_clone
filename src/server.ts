@@ -25,8 +25,16 @@ export type DirectoryHit =
 
 /** 처음 연결을 확인할 때 기다리는 시간. 이 안에 답이 없으면 동기화를 끈다 */
 export const PROBE_TIMEOUT_MS = 2000;
-/** 그 밖의 요청 제한 시간. 큰 그림 파일도 올려야 하므로 넉넉히 */
+/** 그 밖의 요청 제한 시간(서버가 답을 시작할 때까지) */
 const REQUEST_TIMEOUT_MS = 20000;
+/**
+ * 올리는 본문이 크면 그만큼 더 기다린다. 이 속도(초당 32KB, 느린 사내 VPN 정도)로도 끝날 시간을 준다.
+ * 고정 20초면 4MB 그림은 초당 200KB 보다 느린 망에서 매번 중간에 끊겨, 끝없이 다시 올리기만 한다.
+ * (fetch 는 본문을 다 보내고 응답 머리를 받아야 끝나므로, 제한 시간에 올리는 시간이 들어간다)
+ */
+const MIN_UPLOAD_BYTES_PER_SEC = 32 * 1024;
+const timeoutForUpload = (bytes: number) =>
+  REQUEST_TIMEOUT_MS + Math.ceil(bytes / MIN_UPLOAD_BYTES_PER_SEC) * 1000;
 
 /** http(s) 로 열렸을 때만 서버가 있을 수 있다 */
 export const serverPossible = () => location.protocol === "http:" || location.protocol === "https:";
@@ -46,21 +54,24 @@ const request = async (
   path: string,
   opts: { json?: unknown; body?: Blob; headers?: Record<string, string>; timeout?: number } = {},
 ): Promise<Response> => {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), opts.timeout ?? REQUEST_TIMEOUT_MS);
   const headers: Record<string, string> = { ...opts.headers };
   // 바꾸는 요청에는 서버가 요구하는 헤더를 붙인다(CSRF 방어. server/excalidraw_server/http.py 참고)
   if (method !== "GET") {
     headers["X-Excalidraw"] = "1";
   }
   let body: BodyInit | undefined;
+  let size = 0;
   if (opts.json !== undefined) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(opts.json);
+    size = body.length; // 글자 수 ≈ 바이트 수(제한 시간 계산에는 이 정도로 충분하다)
   } else if (opts.body) {
     headers["Content-Type"] = opts.body.type;
     body = opts.body;
+    size = opts.body.size;
   }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), opts.timeout ?? timeoutForUpload(size));
   try {
     // credentials: same-origin(기본) → 사내 사이트의 로그인 쿠키가 함께 가고, 프록시가 신원 헤더를 붙인다
     return await fetch(path, { method, headers, body, signal: ctrl.signal, cache: "no-store" });

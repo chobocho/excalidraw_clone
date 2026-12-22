@@ -177,6 +177,34 @@ const localTypes = (page) =>
     (JSON.parse(localStorage.getItem("excalidraw-clone:scene") ?? "{}").elements ?? []).map((e) => e.type).sort().join(","),
   );
 
+/**
+ * 무작위 점으로 된 PNG(압축되지 않아 크기를 맞추기 쉽다)를 만들어 클립보드 붙여넣기로 넣는다. 실제 파일 크기를 돌려준다.
+ * 폭 1000px 이하라 Excalidraw 가 줄이지 않으므로, 편집기에 들어가는 크기 = 이 크기다.
+ */
+const pasteNoise = (page, bytes) =>
+  page.evaluate(async (bytes) => {
+    const w = 1000;
+    const make = (h) => {
+      const c = document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      const img = new ImageData(w, h);
+      for (let i = 0; i < img.data.length; i += 65536) {
+        crypto.getRandomValues(img.data.subarray(i, i + 65536));
+      }
+      c.getContext("2d").putImageData(img, 0, 0);
+      return new Promise((r) => c.toBlob(r, "image/png"));
+    };
+    let h = Math.max(1, Math.round(bytes / (w * 4)));
+    let blob = await make(h);
+    h = Math.max(1, Math.round((h * bytes) / blob.size)); // 한 번 보정한다(점 하나 ≈ 4바이트)
+    blob = await make(h);
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob], "noise.png", { type: "image/png" }));
+    document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true }));
+    return blob.size;
+  }, bytes);
+
 // ════════════════════════════════════════════════════════════════════════
 section("API 가 없는 웹 서버에 올린 경우");
 {
@@ -343,6 +371,69 @@ section("그림 파일");
   check("다른 사람의 화면이 그림 파일을 받아 간다", leeGot === true);
   const parkStatus = (await fetch(`${BASE}api/scenes/${sid}/files/${fileOk}`, { headers: { "X-User-Id": "park", "X-User-Dept": "DEV2" } })).status;
   check("권한이 없는 사람은 파일도 못 받는다", parkStatus === 404, String(parkStatus));
+}
+
+// ════════════════════════════════════════════════════════════════════════
+section("그림 파일이 거절되거나 느리거나 못 받았을 때");
+{
+  const imageIds = async () =>
+    ((await serverGet("kim", "DEV1", `api/scenes/${sid}`))?.elements ?? [])
+      .filter((e) => e.type === "image" && !e.isDeleted && e.fileId)
+      .map((e) => e.fileId);
+  const fileOnServer = async (fid) =>
+    (await fetch(`${BASE}api/scenes/${sid}/files/${fid}`, { headers: { "X-User-Id": "kim", "X-User-Dept": "DEV1" } })).ok;
+  /** 새 그림 하나(무작위 점이라 매번 다른 파일)를 붙여 넣고, 서버에 새로 생긴 그림 도형의 파일 id 를 돌려준다 */
+  const pasteNew = async (bytes, timeout = 15000) => {
+    const before = new Set(await imageIds());
+    await kim.mouse.move(400 + Math.random() * 400, 500);
+    await pasteNoise(kim, bytes);
+    return until(async () => (await imageIds()).find((id) => !before.has(id)), timeout);
+  };
+
+  // 1) 사내 프록시의 본문 크기 제한(nginx 기본 1MB 등)처럼 그림 올리기만 413 으로 막힌다
+  await kim.route("**/files/**", (r) =>
+    r.request().method() === "PUT"
+      ? r.fulfill({ status: 413, contentType: "text/html", body: "<html>413 Request Entity Too Large</html>" })
+      : r.continue(),
+  );
+  const fid = await pasteNew(300 * 1024);
+  check("그림 올리기가 거절돼도 장면(도형)은 저장된다", !!fid, String(fid));
+  await draw(kim, "r", 900, 600);
+  const rects = await until(
+    async () => typesOf((await serverGet("kim", "DEV1", `api/scenes/${sid}`))?.elements).split(",").filter((t) => t === "rectangle").length >= 2,
+    10000,
+  );
+  check("그 뒤에 그린 도형도 계속 올라간다", rects === true);
+  check("거절됐다고 알린다", /올리지 못했/.test(await kim.locator(".Toast").innerText().catch(() => "")), await kim.locator(".Toast").innerText().catch(() => ""));
+  await kim.unroute("**/files/**");
+  check("막힘이 풀리면 다시 고치지 않아도 그림을 올린다", (await until(() => fid && fileOnServer(fid), 20000)) === true);
+
+  // 2) 느린 망: 그림 올리기가 20초(보통 요청 제한)보다 오래 걸려도 끊지 않는다
+  await kim.route("**/files/**", async (r) => {
+    if (r.request().method() === "PUT") {
+      await sleep(23000);
+    }
+    await r.continue().catch(() => {}); // 브라우저가 이미 끊었으면 할 일이 없다
+  });
+  const slow = await pasteNew(700 * 1024, 45000); // 그림을 다 올린 뒤에야 장면을 저장한다(남이 빈 그림 틀을 보지 않게)
+  check("느린 그림 올리기도 끝까지 기다려 올린다", (await until(() => slow && fileOnServer(slow), 45000, 500)) === true, String(slow));
+  await kim.unroute("**/files/**");
+
+  // 3) 받는 쪽: 처음 받기가 실패해도(일시적인 끊김) 남이 다시 고치기를 기다리지 않고 다시 받는다
+  let failedOnce = false;
+  const leeGot = [];
+  lee.on("response", (r) => r.url().includes("/files/") && r.status() === 200 && leeGot.push(r.url()));
+  await lee.route("**/files/**", (r) => {
+    if (!failedOnce && r.request().method() === "GET") {
+      failedOnce = true;
+      return r.abort("connectionreset");
+    }
+    return r.continue();
+  });
+  const third = await pasteNew(200 * 1024);
+  check("받는 쪽의 첫 받기는 실패했다(시험 조건)", (await until(() => failedOnce, 10000)) === true);
+  check("받는 쪽이 스스로 다시 받는다", (await until(() => third && leeGot.some((u) => u.includes(third)), 20000)) === true);
+  await lee.unroute("**/files/**");
 }
 
 // ════════════════════════════════════════════════════════════════════════

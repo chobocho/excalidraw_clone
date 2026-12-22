@@ -8,9 +8,19 @@
 """
 from __future__ import annotations
 
+import json
 import unittest
 
-from excalidraw_server.service import BadRequest, Conflict, Forbidden, NotFound
+from excalidraw_server.service import (
+    MAX_FILE_BYTES,
+    MAX_SCENE_BYTES,
+    BadRequest,
+    Conflict,
+    Forbidden,
+    NotFound,
+    Service,
+    TooLarge,
+)
 from support import CHOI, JUNG, KIM, LEE, PARK, DBTestCase, element, for_each_db
 
 
@@ -280,6 +290,120 @@ class Files(DBTestCase):
                 self.svc.put_file(KIM, self.sid, fid, mime, data)
 
 
+def image(eid: str, file_id: str, version: int = 1, **extra) -> dict:
+    """그림 도형 하나(fileId 로 그림 파일을 가리킨다)"""
+    return element(eid, version, type="image", fileId=file_id, **extra)
+
+
+def live_json_bytes(elements: list) -> int:
+    """서버가 세는 도형 크기: 지우지 않은 도형만, 공백 없는 UTF-8 JSON"""
+    live = [e for e in elements if not e.get("isDeleted")]
+    return len(json.dumps(live, ensure_ascii=False, separators=(",", ":")).encode())
+
+
+class SizeLimits(DBTestCase):
+    """그림 1장 4MB, 캔버스 전체(지우지 않은 도형의 JSON + 그 도형들이 가리키는 그림) 20MB"""
+
+    PNG = b"\x89PNG\r\n\x1a\n"
+
+    def setUp(self):
+        super().setUp()
+        self.sid = self.svc.create_scene(KIM, "t", [])["id"]
+
+    def blob(self, n: int, fill: bytes = b"a") -> bytes:
+        return (self.PNG + fill * n)[:n]
+
+    def small(self, max_file: int, max_scene: int) -> Service:
+        """경계를 작은 수로 시험하려고 한도만 바꾼 서비스(같은 DB)"""
+        return Service(self.db, self.svc.directory, clock=self.clock, max_file_bytes=max_file, max_scene_bytes=max_scene)
+
+    # ── 기본값 ──
+    def test_defaults_are_4mb_and_20mb(self):
+        self.assertEqual(MAX_FILE_BYTES, 4 * 1024 * 1024)
+        self.assertEqual(MAX_SCENE_BYTES, 20 * 1024 * 1024)
+
+    def test_file_of_exactly_4mb_is_accepted(self):
+        self.svc.put_file(KIM, self.sid, "f1", "image/png", self.blob(MAX_FILE_BYTES))
+        self.assertEqual(len(self.svc.get_file(KIM, self.sid, "f1")[1]), MAX_FILE_BYTES)
+
+    def test_file_over_4mb_is_rejected(self):
+        with self.assertRaises(TooLarge) as cm:
+            self.svc.put_file(KIM, self.sid, "f1", "image/png", self.blob(MAX_FILE_BYTES + 1))
+        self.assertEqual(cm.exception.code, "file_too_large")
+        self.assertEqual(self.db.query("SELECT COUNT(*) AS n FROM files")[0]["n"], 0)  # 저장하지 않았다
+
+    def test_scene_over_20mb_is_rejected_at_real_size(self):
+        # 4MB 그림 다섯 장 = 정확히 20MB. 도형 JSON 이 더해지면 넘는다
+        els = []
+        for i in range(5):
+            self.svc.put_file(KIM, self.sid, f"f{i}", "image/png", self.blob(MAX_FILE_BYTES, bytes([65 + i])))
+            els.append(image(f"i{i}", f"f{i}"))
+        with self.assertRaises(TooLarge) as cm:
+            self.svc.save_scene(KIM, self.sid, 1, els)
+        self.assertEqual(cm.exception.code, "scene_too_large")
+        self.svc.save_scene(KIM, self.sid, 1, els[:4])  # 넉 장이면 된다
+
+    # ── 경계(작은 한도로) ──
+    def test_scene_total_boundary(self):
+        els = [image("i1", "f1")]
+        budget = live_json_bytes(els) + 100
+        svc = self.small(1000, budget)
+        svc.put_file(KIM, self.sid, "f1", "image/png", self.blob(100))
+        svc.save_scene(KIM, self.sid, 1, els)  # 정확히 한도: 된다
+        tight = self.small(1000, budget - 1)
+        with self.assertRaises(TooLarge):
+            tight.save_scene(KIM, self.sid, 2, els + [element("x")])  # 한도를 넘고 더 커진다
+
+    def test_deleted_image_is_not_counted(self):
+        svc = self.small(1000, 1500)
+        svc.put_file(KIM, self.sid, "f1", "image/png", self.blob(900))
+        svc.put_file(KIM, self.sid, "f2", "image/png", self.blob(900, b"b"))
+        with self.assertRaises(TooLarge):
+            svc.save_scene(KIM, self.sid, 1, [image("i1", "f1"), image("i2", "f2")])
+        # 한 장을 지우면(툼스톤으로 남아도) 그 그림은 세지 않는다
+        svc.save_scene(KIM, self.sid, 1, [image("i1", "f1"), image("i2", "f2", 2, isDeleted=True)])
+
+    def test_same_file_twice_is_counted_once(self):
+        svc = self.small(1000, 1500)
+        svc.put_file(KIM, self.sid, "f1", "image/png", self.blob(900))
+        svc.save_scene(KIM, self.sid, 1, [image("i1", "f1"), image("i2", "f1")])  # 복제한 그림은 파일이 하나다
+
+    def test_put_file_checks_scene_total(self):
+        svc = self.small(1000, 1500)
+        svc.put_file(KIM, self.sid, "f1", "image/png", self.blob(900))
+        svc.save_scene(KIM, self.sid, 1, [image("i1", "f1")])
+        with self.assertRaises(TooLarge) as cm:
+            svc.put_file(KIM, self.sid, "f2", "image/png", self.blob(900, b"b"))
+        self.assertEqual(cm.exception.code, "scene_too_large")
+        svc.put_file(KIM, self.sid, "f1", "image/png", self.blob(900))  # 이미 있는 파일을 다시 올리는 것은 두 번 세지 않는다
+
+    def test_put_file_ignores_deleted_images(self):
+        svc = self.small(1000, 1500)
+        svc.put_file(KIM, self.sid, "f1", "image/png", self.blob(900))
+        svc.save_scene(KIM, self.sid, 1, [image("i1", "f1", 2, isDeleted=True)])
+        svc.put_file(KIM, self.sid, "f2", "image/png", self.blob(900, b"b"))
+
+    def test_shrinking_an_oversized_scene_is_allowed(self):
+        # 한도가 생기기 전에 커진 게시물도, 줄이는 저장은 받아야 한다(못 줄이면 영영 못 고친다)
+        self.svc.put_file(KIM, self.sid, "f1", "image/png", self.blob(900))
+        self.svc.put_file(KIM, self.sid, "f2", "image/png", self.blob(900, b"b"))
+        self.svc.save_scene(KIM, self.sid, 1, [image("i1", "f1"), image("i2", "f2"), element("x")])
+        svc = self.small(1000, 1500)
+        svc.save_scene(KIM, self.sid, 2, [image("i1", "f1"), image("i2", "f2")])  # 아직 넘지만 줄었다
+        with self.assertRaises(TooLarge):
+            svc.save_scene(KIM, self.sid, 3, [image("i1", "f1"), image("i2", "f2"), element("y"), element("z")])
+
+    def test_create_scene_checks_elements_size(self):
+        svc = self.small(1000, 200)
+        with self.assertRaises(TooLarge):
+            svc.create_scene(KIM, "t", [element(f"e{i}") for i in range(10)])
+
+    def test_limit_is_checked_after_permission(self):
+        # 권한이 없는 사람에게는 크기보다 "없음" 이 먼저다(게시물이 있다는 것도 알리지 않는다)
+        with self.assertRaises(NotFound):
+            self.svc.put_file(PARK, self.sid, "f1", "image/png", self.blob(MAX_FILE_BYTES + 1))
+
+
 class Directory(DBTestCase):
     def test_search_users_and_depts(self):
         hits = self.svc.search_directory(KIM, "개발")
@@ -292,7 +416,7 @@ class Directory(DBTestCase):
         self.assertEqual(self.svc.search_directory(KIM, " "), [])
 
 
-for _cls in (SceneBasics, Permissions, ConcurrentSave, Files, Directory):
+for _cls in (SceneBasics, Permissions, ConcurrentSave, Files, SizeLimits, Directory):
     for_each_db(_cls, globals())
 
 if __name__ == "__main__":

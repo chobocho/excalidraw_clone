@@ -32,6 +32,9 @@ LEVEL_NAME = {READ: "read", WRITE: "write", OWNER: "owner"}
 PERM_LEVEL = {"read": READ, "write": WRITE}
 
 MAX_TITLE = 200
+# 크기 한도(바이트). 그림 1장은 Excalidraw 가 줄인 뒤의 크기, 캔버스는 지우지 않은 도형의 JSON + 그 도형들이 가리키는 그림의 합
+MAX_FILE_BYTES = 4 * 1024 * 1024
+MAX_SCENE_BYTES = 20 * 1024 * 1024
 MAX_PRINCIPAL = 200
 FILE_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 # Excalidraw 가 받는 그림 형식. 그 밖(HTML 등)은 받지 않는다: 같은 출처에서 열리면 스크립트가 돌 수 있다
@@ -63,6 +66,14 @@ class Forbidden(ServiceError):
 
 class BadRequest(ServiceError):
     code = "bad_request"
+
+
+class TooLarge(ServiceError):
+    """크기 한도를 넘었다(HTTP 413). code 로 까닭을 가른다: file_too_large | scene_too_large"""
+
+    def __init__(self, code: str, limit: int, message: str):
+        super().__init__(message)
+        self.code, self.limit = code, limit
 
 
 class Conflict(ServiceError):
@@ -101,6 +112,15 @@ def _check_elements(elements: Any) -> str:
     return json.dumps(elements, ensure_ascii=False, separators=(",", ":"))
 
 
+def _live_size(elements: list) -> tuple[int, set[str]]:
+    """캔버스 크기 계산의 도형 쪽: (지우지 않은 도형의 JSON 바이트 수, 그 도형들이 가리키는 그림 파일 id).
+    지운 도형(툼스톤)은 저장은 하지만 세지 않는다: 보이지 않는 것 때문에 새 그림을 못 넣으면 안 된다.
+    O(n) time, O(n) extra space(직렬화 한 번)."""
+    live = [e for e in elements if not e.get("isDeleted")]
+    files = {e["fileId"] for e in live if e.get("type") == "image" and isinstance(e.get("fileId"), str)}
+    return len(json.dumps(live, ensure_ascii=False, separators=(",", ":")).encode()), files
+
+
 def _check_revision(rev: Any) -> int:
     if not isinstance(rev, int) or isinstance(rev, bool) or rev < 1:
         raise BadRequest("base_revision 은 1 이상의 정수여야 합니다")
@@ -108,10 +128,19 @@ def _check_revision(rev: Any) -> int:
 
 
 class Service:
-    def __init__(self, db: Database, directory: Directory, clock: Callable[[], int] = _now_ms):
+    def __init__(
+        self,
+        db: Database,
+        directory: Directory,
+        clock: Callable[[], int] = _now_ms,
+        max_file_bytes: int = MAX_FILE_BYTES,
+        max_scene_bytes: int = MAX_SCENE_BYTES,
+    ):
         self.db = db
         self.directory = directory
         self.clock = clock
+        self.max_file_bytes = max_file_bytes
+        self.max_scene_bytes = max_scene_bytes
 
     # ── 권한 ────────────────────────────────────────────────────────────
     def _principals(self, me: Identity) -> tuple[str, tuple[str, ...]]:
@@ -143,6 +172,31 @@ class Service:
             raise Forbidden("권한이 없습니다")
         return lv
 
+    # ── 크기 ────────────────────────────────────────────────────────────
+    def _file_sizes(self, c: Cursor, sid: str) -> dict[str, int]:
+        """이 게시물에 올라와 있는 그림 파일 id → 바이트 수.
+        LENGTH(BLOB/BYTEA) 는 두 DB 모두 바이트 수다. IN (…) 목록 대신 게시물 단위로 읽고 파이썬에서 거른다
+        (그림 수가 많아도 SQL 인자 수 한도에 걸리지 않는다)."""
+        rows = c.query(
+            "SELECT sf.file_id, LENGTH(f.data) AS n FROM scene_files sf JOIN files f ON f.hash = sf.hash WHERE sf.scene_id = ?",
+            (sid,),
+        )
+        return {r["file_id"]: int(r["n"]) for r in rows}
+
+    def _scene_total(self, c: Cursor, sid: str, elements: list, sizes: dict[str, int] | None = None) -> int:
+        """캔버스 크기 = 지우지 않은 도형의 JSON + 그 도형들이 가리키는 그림(같은 파일은 한 번).
+        아직 안 올라온 그림은 0 으로 센다: 올릴 때 put_file 이 다시 잰다."""
+        json_bytes, file_ids = _live_size(elements)
+        sizes = self._file_sizes(c, sid) if sizes is None else sizes
+        return json_bytes + sum(sizes.get(f, 0) for f in file_ids)
+
+    def _stored_elements(self, c: Cursor, sid: str) -> list:
+        return json.loads(c.query("SELECT elements FROM scenes WHERE id = ?", (sid,))[0]["elements"])
+
+    def _too_large_scene(self) -> TooLarge:
+        mb = self.max_scene_bytes // (1024 * 1024)
+        return TooLarge("scene_too_large", self.max_scene_bytes, f"캔버스 전체 크기는 {mb}MB 까지입니다")
+
     # ── 게시물 ──────────────────────────────────────────────────────────
     def _scene(self, c: Cursor, sid: str, level: int) -> dict[str, Any]:
         row = c.query(
@@ -155,6 +209,8 @@ class Service:
     def create_scene(self, me: Identity, title: Any, elements: Any) -> dict[str, Any]:
         title = _check_title(title)
         body = _check_elements(elements)
+        if _live_size(elements)[0] > self.max_scene_bytes:  # 새 게시물에는 아직 그림 파일이 없다
+            raise self._too_large_scene()
         sid = secrets.token_urlsafe(12)  # 96비트 난수: 맞혀 볼 수 없다
         now = self.clock()
         with self.db.tx() as c:
@@ -205,6 +261,12 @@ class Service:
         now = self.clock()
         with self.db.tx() as c:
             lv = self._require(c, me, sid, WRITE)
+            sizes = self._file_sizes(c, sid)
+            total = self._scene_total(c, sid, elements, sizes)
+            # 넘더라도 지금보다 작아지는 저장은 받는다: 한도가 생기기 전에 커진 게시물도 줄여서 고칠 수 있어야 한다.
+            # 지금 크기는 넘을 때만 잰다(저장된 JSON 을 푸는 비용을 평소에는 치르지 않는다)
+            if total > self.max_scene_bytes and total > self._scene_total(c, sid, self._stored_elements(c, sid), sizes):
+                raise self._too_large_scene()
             n = c.execute(
                 "UPDATE scenes SET elements = ?, revision = revision + 1, updated_at = ?, updated_by = ?,"
                 " title = COALESCE(?, title) WHERE id = ? AND revision = ?",
@@ -271,7 +333,15 @@ class Service:
         digest = hashlib.sha256(data).hexdigest()
         now = self.clock()
         with self.db.tx() as c:
-            self._require(c, me, sid, WRITE)
+            self._require(c, me, sid, WRITE)  # 크기보다 권한이 먼저다(권한 없는 사람에게 게시물의 존재를 알리지 않는다)
+            if len(data) > self.max_file_bytes:
+                mb = self.max_file_bytes // (1024 * 1024)
+                raise TooLarge("file_too_large", self.max_file_bytes, f"그림 파일은 한 장에 {mb}MB 까지입니다")
+            # 지금 게시물(저장된 도형 기준)에 이 파일을 더한 크기. 같은 id 로 다시 올리는 것은 두 번 세지 않는다
+            sizes = self._file_sizes(c, sid)
+            sizes.pop(file_id, None)
+            if self._scene_total(c, sid, self._stored_elements(c, sid), sizes) + len(data) > self.max_scene_bytes:
+                raise self._too_large_scene()
             c.execute(
                 "INSERT INTO files (hash, mime, data, created_at, created_by) VALUES (?, ?, ?, ?, ?)"
                 " ON CONFLICT (hash) DO NOTHING",

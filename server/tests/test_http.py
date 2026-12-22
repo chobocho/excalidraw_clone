@@ -198,6 +198,15 @@ class Files(HttpTestCase):
         sid = self.call("POST", "/api/scenes", {"title": "t", "elements": []}).json()["id"]
         self.assertEqual(self.call("GET", f"/api/scenes/{sid}/files/none").code, 404)
 
+    def test_too_large_is_413_with_reason_and_limit(self):
+        # 클라이언트가 까닭(그림 한 장 / 캔버스 전체)에 맞는 안내를 띄울 수 있게 error 와 limit 을 싣는다
+        self.svc.max_file_bytes, self.svc.max_scene_bytes = 10, 100
+        sid = self.call("POST", "/api/scenes", {"title": "t", "elements": []}).json()["id"]
+        r = self.call("PUT", f"/api/scenes/{sid}/files/f1", raw=self.PNG + b"0123", ctype="image/png")
+        self.assertEqual((r.code, r.json()["error"], r.json()["limit"]), (413, "file_too_large", 10))
+        r = self.call("PUT", f"/api/scenes/{sid}", {"base_revision": 1, "elements": [element(f"e{i}") for i in range(5)]})
+        self.assertEqual((r.code, r.json()["error"], r.json()["limit"]), (413, "scene_too_large", 100))
+
 
 class Static(HttpTestCase):
     def test_index(self):
